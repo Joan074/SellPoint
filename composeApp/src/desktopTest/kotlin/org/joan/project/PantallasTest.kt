@@ -7,8 +7,10 @@ import com.russhwolf.settings.PreferencesSettings
 import com.russhwolf.settings.Settings
 import com.sun.net.httpserver.HttpServer
 import kotlinx.datetime.*
+import org.joan.project.db.entidades.ProductoResponse
 import org.joan.project.pantallas.*
 import org.joan.project.pantallas.Pantalla
+import org.joan.project.pantallas.productos.*
 import org.joan.project.pantallas.reportes.*
 import org.joan.project.scanner.LectorCodigos
 import org.joan.project.util.ServerConfig
@@ -280,10 +282,208 @@ class PantallasTest {
         }
     }
 
+    private val productos: ProductoViewModel = koin.get()
+    private fun producto(id: Int) = productos.productos.value.single { it.id == id }
+
+    /** La casilla de la tabla de productos, se esté escribiendo en ella o no. */
+    private fun ComposeUiTest.casilla(columna: String, id: Int) =
+        onNode(hasContentDescription("$columna de ${producto(id).nombre}"), useUnmergedTree = true)
+
+    private fun ComposeUiTest.escribirEn(columna: String, id: Int, texto: String) {
+        pulsar(casilla(columna, id))
+        casilla(columna, id).assertIsFocused()
+        onNode(isFocused() and hasSetTextAction()).performTextReplacement(texto)
+        mainClock.advanceTimeBy(100)
+    }
+
+    private fun conProductos(
+        lista: List<ProductoResponse> = PRODUCTOS_DEMO,
+        alAbrir: (ProductoResponse) -> Unit = {},
+        alCrear: (String?) -> Unit = {},
+        prueba: ComposeUiTest.() -> Unit
+    ) {
+        productos.cargarProductos(DEMO_TOKEN)
+        try {
+            pantalla({
+                PantallaProductos(
+                    lector = remember { LectorCodigos { relojLector } },
+                    onCrearProductoClick = alCrear, onVolverClick = {}, onEditarProductoClick = alAbrir
+                )
+            }) {
+                esperar(hasText(lista.first().nombre))
+                mainClock.advanceTimeBy(300)
+                prueba()
+            }
+        } finally {
+            productos.cargarProductos(DEMO_TOKEN)
+        }
+    }
+
+    @Test
+    fun `los precios se cambian en la tabla pasando de fila con Intro`() = conProductos {
+        val orden = EstadoProductos().filtrar(PRODUCTOS_DEMO).map { it.id }
+        escribirEn("Precio", orden[0], "9,95")
+        tecla(Key.Enter)
+        assertEquals(9.95, producto(orden[0]).precio)
+        casilla("Precio", orden[1]).assertIsFocused()
+
+        // Lo que no es un precio no se guarda ni deja avanzar; Escape lo descarta
+        onNode(isFocused() and hasSetTextAction()).performTextReplacement("1.250,00")
+        tecla(Key.Enter)
+        casilla("Precio", orden[1]).assertIsFocused()
+        tecla(Key.Escape)
+        assertEquals(PRODUCTOS_DEMO.single { it.id == orden[1] }.precio, producto(orden[1]).precio)
+
+        // Con Tab se pasa del stock al precio del mismo producto
+        escribirEn("Stock", orden[2], "77")
+        tecla(Key.Tab)
+        assertEquals(77, producto(orden[2]).stock)
+        casilla("Precio", orden[2]).assertIsFocused()
+
+        // Pulsar en otro sitio también guarda
+        escribirEn("Precio", orden[3], "3")
+        pulsar(onNode(hasSetTextAction() and hasText("Buscar por nombre", substring = true)))
+        assertEquals(3.0, producto(orden[3]).precio)
+    }
+
+    @Test
+    fun `se avisa de los productos sin precio y se completan seguidos`() = conProductos {
+        val (a, b) = EstadoProductos().filtrar(PRODUCTOS_DEMO).take(2).map { it.id }
+        onNodeWithText("Poner precios").assertDoesNotExist()
+        escribirEn("Precio", a, "0"); tecla(Key.Enter)
+        escribirEn("Precio", b, "0"); tecla(Key.Enter); tecla(Key.Escape)
+        esperar(hasText("Hay 2 productos sin precio", substring = true))
+        pulsar(onNodeWithText("Poner precios"))
+        casilla("Precio", a).assertIsFocused()
+        onNodeWithText("2 de ${PRODUCTOS_DEMO.size} productos", substring = true).assertExists()
+        for (precio in listOf("1,10", "2,20")) {
+            onNode(isFocused() and hasSetTextAction()).performTextReplacement(precio)
+            tecla(Key.Enter)
+        }
+        assertEquals(listOf(1.10, 2.20), listOf(producto(a).precio, producto(b).precio))
+    }
+
+    @Test
+    fun `se cambian varios productos a la vez`() = conProductos {
+        val buscador = onNode(hasSetTextAction() and hasText("Buscar por nombre", substring = true))
+        buscador.performTextInput("33CL")
+        mainClock.advanceTimeBy(300)
+        val latas = PRODUCTOS_DEMO.filter { "33cl" in it.nombre }
+        pulsar(onNodeWithContentDescription("Marcar todos"))
+        pulsar(onNodeWithText("Precio %"))
+        onNode(hasSetTextAction() and hasText("Porcentaje")).performTextInput("10")
+        mainClock.advanceTimeBy(300)
+        onNodeWithText("€ 1,50 → € 1,65").assertExists()
+        pulsar(onNodeWithText("Cambiar 3 productos"))
+        esperar(hasText("3 productos cambiados"))
+        assertEquals(listOf(1.32, 1.65, 1.32), latas.map { producto(it.id).precio })
+        assertEquals(PRODUCTOS_DEMO.filter { it !in latas }, productos.productos.value.filter { p -> latas.none { it.id == p.id } })
+        onNodeWithText("Precio %").assertDoesNotExist()
+    }
+
+    @Test
+    fun `el lector abre el producto o ofrece crearlo sin ensuciar lo escrito`() {
+        var abierto: ProductoResponse? = null
+        var nuevo: String? = null
+        conProductos(alAbrir = { abierto = it }, alCrear = { nuevo = it }) {
+            val a = PRODUCTOS_DEMO.first()
+            escanear(a.codigoBarras!!)
+            assertEquals(a.id, abierto?.id)
+            abierto = null
+            pulsar(casilla("Precio", a.id))
+            escanear("9999999999999")
+            esperar(hasText("9999999999999", substring = true))
+            assertNull(abierto)
+            assertEquals(a.precio, producto(a.id).precio)
+            pulsar(onNodeWithText("Crear producto"))
+            assertEquals("9999999999999", nuevo)
+        }
+    }
+
+    private val respuestaProductos get() =
+        kotlinx.serialization.json.Json.encodeToString(
+            kotlinx.serialization.builtins.ListSerializer(ProductoResponse.serializer()), PRODUCTOS_DEMO.take(3)
+        )
+
+    @Test
+    fun `la ficha rellena el codigo con el lector y elige por nombre`() = conServidorFalso({ ruta ->
+        when (ruta) {
+            "/auth/login" -> loginDeAna
+            "/producto" -> 201 to respuestaProductos.substringAfter("[").substringBefore(",{\"id\":2") // el primero
+            else -> 200 to "[]"
+        }
+    }) {
+        var guardado = false
+        pantalla({
+            PantallaFichaProducto(
+                PRODUCTOS_DEMO.first(), lector = remember { LectorCodigos { relojLector } },
+                token = "token-ana", onGuardado = { guardado = true }, onVolverClick = {}
+            )
+        }) {
+            esperar(hasText("Editar producto"))
+            mainClock.advanceTimeBy(300)
+            onNode(hasSetTextAction() and hasText("Categoría")).assert(hasText("Bebidas"))
+            val nombre = onNode(hasSetTextAction() and hasText("Nombre"))
+            pulsar(nombre)
+            escanear("8400000000017")
+            nombre.assert(hasText(PRODUCTOS_DEMO.first().nombre))
+            onNode(hasSetTextAction() and hasText("Código de barras")).assert(hasText("8400000000017"))
+            onNode(hasSetTextAction() and hasText("Precio con IVA")).performTextReplacement("1,3")
+            mainClock.advanceTimeBy(300)
+            pulsar(onNodeWithText("Guardar cambios"))
+            hasta { recibido.any { it.first == "/producto/1" } }
+            val enviado = recibido.last { it.first == "/producto/1" }.second
+            for (dato in listOf("\"precio\":1.3,", "\"codigoBarras\":\"8400000000017\"", "\"stockAnterior\":50")) {
+                assertTrue(dato in enviado, "$dato en $enviado")
+            }
+        }
+    }
+
+    @Test
+    fun `si no se puede guardar un cambio rapido se avisa y vuelve el dato anterior`() {
+        val lista = PRODUCTOS_DEMO.take(3)
+        var averiado = false
+        conServidorFalso({ ruta ->
+            when {
+                ruta == "/auth/login" -> 200 to loginDeAna.second.replace("CAJERO", "ADMIN")
+                ruta == "/producto" -> 200 to respuestaProductos
+                ruta == "/producto/cambios" && averiado -> 500 to """{"codigo":500,"mensaje":"Error interno del servidor"}"""
+                ruta == "/producto/cambios" -> 200 to respuestaProductos.replace("\"stock\":50", "\"stock\":52")
+                else -> 200 to "[]"
+            }
+        }) {
+            productos.cargarProductos("token-ana")
+            hasta { productos.productos.value.size == 3 }
+            pantalla({ PantallaProductos(onCrearProductoClick = {}, onVolverClick = {}, onEditarProductoClick = {}) }) {
+                val id = lista.first().id
+                esperar(hasText(lista.first().nombre))
+                mainClock.advanceTimeBy(300)
+                escribirEn("Stock", id, "55")
+                tecla(Key.Enter)
+                // Se envían las unidades que entran, y queda lo que diga el servidor (se han vendido 3)
+                hasta { producto(id).stock == 52 }
+                assertTrue("\"sumarStock\":5" in recibido.last().second, recibido.last().second)
+                tecla(Key.Escape)
+
+                averiado = true
+                escribirEn("Precio", id, "8")
+                tecla(Key.Enter)
+                esperar(hasText("No se ha guardado", substring = true))
+                assertEquals(lista.first().precio, producto(id).precio)
+            }
+        }
+        productos.cargarProductos(DEMO_TOKEN)
+    }
+
+    /** Lo que han enviado las pantallas al servidor de mentira: ruta y cuerpo. */
+    private val recibido = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
+
     /** Servidor mínimo para provocar fallos: [responder] da el estado y el cuerpo de cada ruta. */
     private fun conServidorFalso(responder: (String) -> Pair<Int, String>, prueba: () -> Unit) {
         val servidor = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         servidor.createContext("/") { peticion ->
+            val enviado = peticion.requestBody.readBytes().decodeToString()
+            if (enviado.isNotEmpty()) recibido += peticion.requestURI.path to enviado
             val (estado, cuerpo) = responder(peticion.requestURI.path)
             val bytes = cuerpo.toByteArray()
             peticion.responseHeaders.add("Content-Type", "application/json")

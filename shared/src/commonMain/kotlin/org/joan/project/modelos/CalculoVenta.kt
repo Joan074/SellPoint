@@ -51,6 +51,12 @@ object CalculoVenta {
 
     fun aEuros(centimos: Long): Double = centimos / 100.0
 
+    val VARIACION_PRECIO = -90.0..500.0
+
+    /** Precio tras subirlo un [porcentaje] (o bajarlo, si es negativo), redondeado al céntimo. */
+    fun precioConVariacion(precio: Double, porcentaje: Double): Double =
+        aEuros(aCentimos(aCentimos(precio) * (100 + porcentaje) / 10_000))
+
     /** El descuento global se reparte entre las líneas en proporción a su importe. */
     fun calcular(lineas: List<Linea>, descuento: Double = 0.0): Resultado {
         val brutos = lineas.map { aCentimos(it.precio) * it.cantidad }

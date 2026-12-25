@@ -49,6 +49,23 @@ data class ProductoRequest(
     val stockAnterior: Int? = null
 )
 
+/**
+ * Cambia solo los datos indicados (los null se dejan igual) en todos los productos de [ids]:
+ * o se cambian todos o ninguno.
+ */
+@Serializable
+data class CambioProductosRequest(
+    val ids: List<Int>,
+    val precio: Double? = null,
+    /** Unidades que entran (o salen, en negativo): así no se pisan las ventas hechas mientras tanto. */
+    val sumarStock: Int? = null,
+    val ivaPorcentaje: Double? = null,
+    val categoriaId: Int? = null,
+    val proveedorId: Int? = null,
+    /** 5.0 sube el precio un 5 %; en negativo lo baja. */
+    val variacionPrecio: Double? = null
+)
+
 
 @Serializable
 data class VentaRequest(

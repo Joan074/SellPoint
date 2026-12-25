@@ -4,6 +4,7 @@ import io.ktor.client.*
 import io.ktor.client.call.*
 import io.ktor.client.request.*
 import io.ktor.http.*
+import org.joan.project.db.entidades.CambioProductosRequest
 import org.joan.project.db.entidades.ProductoRequest
 import org.joan.project.db.entidades.ProductoResponse
 import org.joan.project.util.ServerConfig
@@ -28,6 +29,13 @@ class ProductoService(private val client: HttpClient, private val serverConfig: 
             setBody(request)
         }.body()
     }
+
+    suspend fun cambiar(token: String, cambio: CambioProductosRequest): List<ProductoResponse> =
+        client.put("${serverConfig.url}/producto/cambios") {
+            bearerAuth(token)
+            contentType(ContentType.Application.Json)
+            setBody(cambio)
+        }.body()
 
     suspend fun eliminarProducto(id: Int, token: String) {
         client.delete("${serverConfig.url}/producto/$id") {

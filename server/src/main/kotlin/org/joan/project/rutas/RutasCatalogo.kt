@@ -26,6 +26,10 @@ fun Route.rutasProductos(productoRepo: ProductoRepository) = route("/producto") 
         productoRepo.update(id, call.receive()).oNoEncontrado("Producto")
         call.respond(productoRepo.getById(id).oNoEncontrado("Producto"))
     }
+    put("/cambios") {
+        call.exigirAdmin()
+        call.respond(productoRepo.cambiar(call.receive()))
+    }
     put("/{id}/precio") {
         call.exigirAdmin()
         productoRepo.actualizarPrecio(call.idParam(), call.receive<PrecioUpdateRequest>().precio)

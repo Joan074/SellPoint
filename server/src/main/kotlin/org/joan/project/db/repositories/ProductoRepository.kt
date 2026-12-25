@@ -8,6 +8,9 @@ import org.joan.project.db.Productos
 import org.joan.project.db.Proveedores
 import org.joan.project.db.entidades.*
 
+/** Tope de la columna `precio`. */
+private const val PRECIO_MAXIMO = 99_999_999.99
+
 class ProductoRepository {
     suspend fun getAll(): List<ProductoResponse> = dbQuery {
         (Productos innerJoin Categorias innerJoin Proveedores)
@@ -83,6 +86,49 @@ class ProductoRepository {
         updatedRows > 0
     }
 
+
+    /** Todos los cambios van en una transacción: si algo falla, no se cambia ningún producto. */
+    suspend fun cambiar(cambio: CambioProductosRequest): List<ProductoResponse> = dbQuery {
+        val ids = cambio.ids.distinct()
+        require(ids.isNotEmpty()) { "No se ha indicado ningún producto" }
+        cambio.precio?.let { require(it.isFinite() && it in 0.0..PRECIO_MAXIMO) { "Precio inválido" } }
+        cambio.ivaPorcentaje?.let { require(it in 0.0..100.0) { "Tipo de IVA inválido" } }
+        cambio.variacionPrecio?.let {
+            require(it in CalculoVenta.VARIACION_PRECIO) { "El porcentaje debe estar entre -90 y 500" }
+        }
+        cambio.categoriaId?.let { id ->
+            require(!Categorias.select { Categorias.id eq id }.empty()) { "La categoría no existe" }
+        }
+        cambio.proveedorId?.let { id ->
+            require(!Proveedores.select { Proveedores.id eq id }.empty()) { "El proveedor no existe" }
+        }
+
+        // En orden y bloqueadas, para que dos cambios a la vez no se pisen ni se bloqueen entre sí
+        val filas = Productos.select { (Productos.id inList ids) and (Productos.activo eq true) }
+            .orderBy(Productos.id).forUpdate().toList()
+        if (filas.size != ids.size) {
+            throw ConflictoException("Alguno de los productos ya no existe. Recarga la lista.")
+        }
+        for (fila in filas) {
+            val id = fila[Productos.id]
+            val precioBase = cambio.precio ?: fila[Productos.precio].toDouble()
+            val precioNuevo = cambio.variacionPrecio
+                ?.let { CalculoVenta.precioConVariacion(precioBase, it) } ?: precioBase
+            require(precioNuevo <= PRECIO_MAXIMO) { "Precio inválido" }
+            val stockNuevo = fila[Productos.stock].toLong() + (cambio.sumarStock ?: 0)
+            require(stockNuevo in Int.MIN_VALUE..Int.MAX_VALUE) { "Stock inválido" }
+            Productos.update({ Productos.id eq id }) {
+                it[precio] = precioNuevo.toBigDecimal()
+                it[stock] = stockNuevo.toInt()
+                cambio.ivaPorcentaje?.let { iva -> it[ivaPorcentaje] = iva.toBigDecimal() }
+                cambio.categoriaId?.let { c -> it[categoriaId] = c }
+                cambio.proveedorId?.let { p -> it[proveedorId] = p }
+            }
+        }
+        (Productos innerJoin Categorias innerJoin Proveedores)
+            .select { Productos.id inList ids }
+            .map { toProductoResponse(it) }
+    }
 
     suspend fun sumarStock(id: Int, cantidad: Int): Boolean = dbQuery {
         Productos.update({ Productos.id eq id }) {

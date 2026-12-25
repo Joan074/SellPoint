@@ -6,7 +6,7 @@ sealed class Pantalla {
     object Login : Pantalla()
     object Inicio : Pantalla()
     object Listado : Pantalla()
-    object Crear : Pantalla()
+    data class Crear(val codigoBarras: String? = null) : Pantalla()
     data class Editar(val producto: ProductoResponse) : Pantalla()
     object Cobrar : Pantalla()
     object Proveedores : Pantalla()

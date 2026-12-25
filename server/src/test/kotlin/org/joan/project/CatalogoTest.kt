@@ -67,4 +67,35 @@ class CatalogoTest {
         val reposicion = p.aRequest().copy(stock = 15, stockAnterior = 10)
         assertEquals(12, admin.put("/producto/${p.id}", reposicion).body<ProductoResponse>().stock)
     }
+
+    @Test
+    fun `los cambios en grupo se aplican a todos o a ninguno`() = conServidor {
+        val a = admin.crearProducto(1.0, stock = 10, iva = 21.0)
+        val b = admin.crearProducto(2.35, stock = 5, iva = 21.0)
+        val otro = admin.crearProducto(9.0)
+        suspend fun cambiar(cambio: CambioProductosRequest) = admin.put("/producto/cambios", cambio)
+        val ids = listOf(a.id, b.id)
+
+        val subidos = cambiar(CambioProductosRequest(ids, ivaPorcentaje = 10.0, variacionPrecio = 5.0))
+            .body<List<ProductoResponse>>().associateBy { it.id }
+        assertEquals(1.05, subidos[a.id]?.precio)
+        assertEquals(2.47, subidos[b.id]?.precio) // 2,4675 redondeado
+        assertEquals(setOf(10.0), subidos.values.map { it.ivaPorcentaje }.toSet())
+        assertEquals(a.stock to a.nombre, subidos[a.id]?.let { it.stock to it.nombre })
+        assertEquals(otro, admin.get("/producto/${otro.id}").body<ProductoResponse>())
+
+        // El stock se suma a lo que haya ahora, no a lo que se veía
+        admin.vender(a to 3)
+        assertEquals(12, cambiar(CambioProductosRequest(listOf(a.id), sumarStock = 5)).body<List<ProductoResponse>>().single().stock)
+
+        val conInexistente = CambioProductosRequest(listOf(a.id, 999_999), precio = 50.0)
+        assertEquals(HttpStatusCode.Conflict, cambiar(conInexistente).status)
+        for (malo in listOf(
+            CambioProductosRequest(emptyList(), precio = 1.0), CambioProductosRequest(ids, precio = -1.0),
+            CambioProductosRequest(ids, ivaPorcentaje = 101.0), CambioProductosRequest(ids, variacionPrecio = -95.0),
+            CambioProductosRequest(ids, categoriaId = 999_999), CambioProductosRequest(ids, proveedorId = 999_999)
+        )) assertEquals(HttpStatusCode.BadRequest, cambiar(malo).status, "$malo")
+        assertEquals(1.05, admin.get("/producto/${a.id}").body<ProductoResponse>().precio)
+        assertEquals(HttpStatusCode.Forbidden, nuevoCajero().put("/producto/cambios", CambioProductosRequest(ids, precio = 0.01)).status)
+    }
 }

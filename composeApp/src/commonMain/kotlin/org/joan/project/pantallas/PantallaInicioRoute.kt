@@ -65,7 +65,7 @@ fun PantallaInicioRoute(
         productosBajoStock = productosBajoStock,
         esAdmin            = authVM.esAdmin,
         errorCarga         = errorProductos ?: errorVentas,
-        onCrearProducto    = { onSeleccion(Pantalla.Crear) },
+        onCrearProducto    = { onSeleccion(Pantalla.Crear()) },
         onSincronizar      = {
             token?.let {
                 productoVM.cargarProductos(it)
