@@ -5,6 +5,9 @@ import org.joan.project.db.entidades.CalculoVenta
 internal fun money(amount: Double): String =
     formatMoneyCommon(amount = amount, symbol = "€", thousandSep = '.', decimalSep = ',', decimals = 2)
 
+/** "20,00", para los campos donde se escribe; siempre con coma, sea cual sea el idioma del equipo. */
+internal fun importeEditable(importe: Double): String = "%.2f".format(importe).replace('.', ',')
+
 private fun formatMoneyCommon(
     amount: Double,
     symbol: String = "€",

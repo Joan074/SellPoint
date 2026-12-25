@@ -34,11 +34,11 @@ internal fun BarraCobro(
     pesoEfectivo: Float = 1f,  // ancho de la zona de efectivo respecto a la del total
     onFocoEfectivo: (Boolean) -> Unit = {}
 ) {
-    var efectivoText by remember { mutableStateOf(efectivoEntregado?.let { "%.2f".format(it) } ?: "") }
+    var efectivoText by remember { mutableStateOf(efectivoEntregado?.let { importeEditable(it) } ?: "") }
     // Si el importe cambia desde fuera (otro ticket, un escaneo), el campo lo refleja
     LaunchedEffect(efectivoEntregado, efectivoText) {
         if (efectivoText.replace(',', '.').toDoubleOrNull() != efectivoEntregado) {
-            efectivoText = efectivoEntregado?.let { "%.2f".format(it) } ?: ""
+            efectivoText = efectivoEntregado?.let { importeEditable(it) } ?: ""
         }
     }
 
@@ -117,7 +117,7 @@ internal fun BarraCobro(
                                                 onClick = {
                                                     val nuevo = (efectivoEntregado ?: 0.0) + b
                                                     onEfectivo(nuevo)
-                                                    efectivoText = "%.2f".format(nuevo)
+                                                    efectivoText = importeEditable(nuevo)
                                                 },
                                                 label = { Text("+$b€") },
                                                 modifier = Modifier.weight(1f)
@@ -136,7 +136,7 @@ internal fun BarraCobro(
                                         onClick = {
                                             val nuevo = (efectivoEntregado ?: 0.0) + b
                                             onEfectivo(nuevo)
-                                            efectivoText = "%.2f".format(nuevo)
+                                            efectivoText = importeEditable(nuevo)
                                         },
                                         label = { Text("+$b€") },
                                         modifier = Modifier.weight(1f)

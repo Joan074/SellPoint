@@ -30,7 +30,7 @@ internal fun DescuentoDialog(
     onQuitarTodo: () -> Unit
 ) {
     var pctText by remember { mutableStateOf(if (pctInicial == 0.0) "" else pctInicial.toString().removeSuffix(".0")) }
-    var eurText by remember { mutableStateOf(if (eurInicial == 0.0) "" else "%.2f".format(eurInicial)) }
+    var eurText by remember { mutableStateOf(if (eurInicial == 0.0) "" else importeEditable(eurInicial)) }
 
     val pct = pctText.replace(',', '.').toDoubleOrNull()?.coerceIn(0.0, 100.0) ?: 0.0
     val eur = eurText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
