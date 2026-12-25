@@ -1,115 +1,104 @@
 package org.joan.project.db.repositories
 
+import org.jetbrains.exposed.sql.*
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.joan.project.db.*
 import org.joan.project.db.DatabaseFactory.dbQuery
-import org.joan.project.db.Empleados
 import org.joan.project.db.entidades.EmpleadoLoginRequest
 import org.joan.project.db.entidades.EmpleadoRequest
 import org.joan.project.db.entidades.EmpleadoResponse
-import org.jetbrains.exposed.sql.*
-import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
-import org.mindrot.jbcrypt.BCrypt
+import org.joan.project.db.entidades.LONGITUD_MINIMA_CONTRASENA
+import org.joan.project.db.seguridad.Password
 
 class EmpleadoRepository {
 
     suspend fun autenticar(loginRequest: EmpleadoLoginRequest): EmpleadoResponse? = dbQuery {
-        val row = Empleados.select { Empleados.usuario eq loginRequest.usuario }
-            .singleOrNull() ?: return@dbQuery null
-
-        val hashEnBD = row[Empleados.contraseña]
-        val coincide = BCrypt.checkpw(loginRequest.contraseña, hashEnBD)
-
-        if (coincide) {
-            EmpleadoResponse(
-                id = row[Empleados.id].value,
-                nombre = row[Empleados.nombre],
-                usuario = row[Empleados.usuario],
-                rol = row[Empleados.rol]
-            )
-        } else {
-            null
-        }
+        Empleados.select { Empleados.usuario eq loginRequest.usuario }
+            .singleOrNull()
+            ?.takeIf { Password.verify(loginRequest.contraseña, it[Empleados.contraseña]) }
+            ?.aRespuesta()
     }
 
     suspend fun getById(id: Int): EmpleadoResponse? = dbQuery {
-        Empleados.select { Empleados.id eq id }
-            .map {
-                EmpleadoResponse(
-                    id = it[Empleados.id].value,
-                    nombre = it[Empleados.nombre],
-                    usuario = it[Empleados.usuario],
-                    rol = it[Empleados.rol]
-                )
-            }.singleOrNull()
+        Empleados.select { Empleados.id eq id }.singleOrNull()?.aRespuesta()
     }
 
     suspend fun getAll(): List<EmpleadoResponse> = dbQuery {
-        Empleados.selectAll().map {
-            EmpleadoResponse(
-                id = it[Empleados.id].value,
-                nombre = it[Empleados.nombre],
-                usuario = it[Empleados.usuario],
-                rol = it[Empleados.rol]
-            )
-        }
+        Empleados.selectAll().orderBy(Empleados.id).map { it.aRespuesta() }
     }
 
     suspend fun crearEmpleado(request: EmpleadoRequest): EmpleadoResponse = dbQuery {
-        if (usuarioExiste(request.usuario)) {
-            throw IllegalArgumentException("El usuario '${request.usuario}' ya está en uso")
-        }
+        val nuevoRol = validar(request)
+        val clave = requireNotNull(request.contraseña) { "La contraseña es obligatoria" }
+        validarContrasena(clave)
+        comprobarUsuarioLibre(request.usuario, null)
 
-        val hashedPassword = BCrypt.hashpw(request.contraseña, BCrypt.gensalt())
-        val insert = Empleados.insert {
+        val id = Empleados.insertAndGetId {
             it[nombre] = request.nombre
             it[usuario] = request.usuario
-            it[contraseña] = hashedPassword
-            it[rol] = request.rol
-        }
-
-        EmpleadoResponse(
-            id = insert[Empleados.id].value,
-            nombre = insert[Empleados.nombre],
-            usuario = insert[Empleados.usuario],
-            rol = insert[Empleados.rol]
-        )
+            it[contraseña] = Password.hash(clave)
+            it[rol] = nuevoRol
+        }.value
+        EmpleadoResponse(id, request.nombre, request.usuario, nuevoRol)
     }
 
-
-
+    /** Sin contraseña en la petición se conserva la actual. Al cambiarla se cierran sus sesiones. */
     suspend fun actualizarEmpleado(id: Int, request: EmpleadoRequest): Boolean = dbQuery {
-        // Comprobar si el usuario ya está en uso por otro empleado
-        val existe = Empleados.select {
-            (Empleados.usuario eq request.usuario) and (Empleados.id neq id)
-        }.count() > 0
-
-        if (existe) {
-            throw IllegalArgumentException("El usuario '${request.usuario}' ya está en uso")
-        }
-
-        val hashedPassword = BCrypt.hashpw(request.contraseña, BCrypt.gensalt())
+        val nuevoRol = validar(request)
+        request.contraseña?.let(::validarContrasena)
+        comprobarUsuarioLibre(request.usuario, id)
+        if (nuevoRol != ROL_ADMIN) comprobarQuedaOtroAdmin(id)
 
         val actualizados = Empleados.update({ Empleados.id eq id }) {
             it[nombre] = request.nombre
             it[usuario] = request.usuario
-            it[contraseña] = hashedPassword
-            it[rol] = request.rol
+            it[rol] = nuevoRol
+            request.contraseña?.let { clave -> it[contraseña] = Password.hash(clave) }
         }
-
+        if (request.contraseña != null) Tokens.deleteWhere { empleadoId eq id }
         actualizados > 0
     }
 
-
-
     suspend fun eliminarEmpleado(id: Int): Boolean = dbQuery {
+        comprobarQuedaOtroAdmin(id)
+        val tieneActividad = Ventas.select { Ventas.empleadoId eq id }.any() ||
+            Devoluciones.select { Devoluciones.empleadoId eq id }.any() ||
+            CierresCaja.select { CierresCaja.empleadoId eq id }.any()
+        if (tieneActividad) {
+            throw ConflictoException("El empleado tiene ventas o cierres registrados; cámbiale la contraseña para retirarle el acceso")
+        }
+        Tokens.deleteWhere { empleadoId eq id }
         Empleados.deleteWhere { Empleados.id eq id } > 0
     }
 
-    private suspend fun usuarioExiste(usuario: String, excluirId: Int? = null): Boolean = dbQuery {
-        val query = Empleados.select { Empleados.usuario eq usuario }
-        if (excluirId != null) {
-            query.andWhere { Empleados.id neq excluirId }
+    private fun validar(request: EmpleadoRequest): String {
+        require(request.nombre.isNotBlank() && request.usuario.isNotBlank()) { "Nombre y usuario son obligatorios" }
+        return request.rol.trim().uppercase().also {
+            require(it == ROL_ADMIN || it == ROL_CAJERO) { "El rol debe ser $ROL_ADMIN o $ROL_CAJERO" }
         }
-        query.any()
     }
 
+    private fun validarContrasena(clave: String) =
+        require(clave.length >= LONGITUD_MINIMA_CONTRASENA) {
+            "La contraseña debe tener al menos $LONGITUD_MINIMA_CONTRASENA caracteres"
+        }
+
+    private fun comprobarUsuarioLibre(usuario: String, idPropio: Int?) {
+        val ocupado = Empleados.select { Empleados.usuario eq usuario }.any { it[Empleados.id].value != idPropio }
+        if (ocupado) throw ConflictoException("El usuario '$usuario' ya está en uso")
+    }
+
+    private fun comprobarQuedaOtroAdmin(id: Int) {
+        val admins = Empleados.selectAll()
+            .filter { it[Empleados.rol].equals(ROL_ADMIN, ignoreCase = true) }
+            .map { it[Empleados.id].value }
+        if (admins == listOf(id)) throw ConflictoException("Debe quedar al menos un administrador")
+    }
+
+    private fun ResultRow.aRespuesta() = EmpleadoResponse(
+        id = this[Empleados.id].value,
+        nombre = this[Empleados.nombre],
+        usuario = this[Empleados.usuario],
+        rol = this[Empleados.rol]
+    )
 }

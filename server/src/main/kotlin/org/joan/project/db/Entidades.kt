@@ -45,6 +45,7 @@ object Productos : IntIdTable() {
     val codigoBarras = varchar("codigo_barras", 50).nullable().uniqueIndex()
     val imagenUrl = varchar("imagen_url", 500).nullable() // 👈 Añadido
     val activo = bool("activo").default(true)
+    val ivaPorcentaje = decimal("iva_porcentaje", 5, 2).default(BigDecimal("21.00"))
     val fechaCreacion = timestamp("fecha_creacion").defaultExpression(CurrentTimestamp())
 }
 
@@ -60,6 +61,8 @@ object Ventas : IntIdTable("ventas") {
     val metodoPago = varchar("metodo_pago", 20).default("EFECTIVO")
     val descuento = decimal("descuento", 12, 2).default(BigDecimal.ZERO)
     val numeroTicket = varchar("numero_ticket", 50).nullable()
+    val fechaAnulacion = datetime("fecha_anulacion").nullable()
+    val claveIdempotencia = varchar("clave_idempotencia", 64).nullable().uniqueIndex()
 }
 
 object DetalleVenta : Table() {
@@ -71,6 +74,7 @@ object DetalleVenta : Table() {
     val iva = decimal("iva", 10, 2) // ← AÑADIDO AQUÍ
     val descuento = decimal("descuento", 10, 2).default(0.0.toBigDecimal())
     val promocionId = reference("promocion_id", Promociones).nullable()
+    val ivaPorcentaje = decimal("iva_porcentaje", 5, 2).nullable() // null en ventas antiguas
 
     override val primaryKey = PrimaryKey(ventaId, productoId)
 }
@@ -106,7 +110,39 @@ object ProductoPromocion : Table() {
 
 object Tokens : Table() {
     val empleadoId = integer("empleado_id").references(Empleados.id)
-    val token = varchar("token", 255).uniqueIndex()
+    val token = varchar("token", 255).uniqueIndex() // Hash SHA-256, nunca el token en claro
     val creadoEn = datetime("creado_en") // Usa datetime si vas a trabajar con LocalDateTime
     val expiracion = datetime("expiracion")
+}
+
+object Devoluciones : IntIdTable("devoluciones") {
+    val ventaId = reference("venta_id", Ventas)
+    val empleadoId = integer("empleado_id").references(Empleados.id)
+    val fecha = datetime("fecha")
+    val total = decimal("total", 12, 2)
+    val metodoPago = varchar("metodo_pago", 20)
+    val motivo = varchar("motivo", 300).nullable()
+}
+
+object DetalleDevolucion : Table("detalle_devolucion") {
+    val devolucionId = reference("devolucion_id", Devoluciones)
+    val productoId = reference("producto_id", Productos)
+    val cantidad = integer("cantidad")
+    val importe = decimal("importe", 12, 2)
+    override val primaryKey = PrimaryKey(devolucionId, productoId)
+}
+
+object CierresCaja : IntIdTable("cierres_caja") {
+    val empleadoId = integer("empleado_id").references(Empleados.id)
+    val desde = datetime("desde")
+    val hasta = datetime("hasta")
+    val numeroVentas = integer("numero_ventas")
+    val efectivo = decimal("efectivo", 12, 2)
+    val tarjeta = decimal("tarjeta", 12, 2)
+    val bizum = decimal("bizum", 12, 2)
+    val anulado = decimal("anulado", 12, 2)
+    val devuelto = decimal("devuelto", 12, 2)
+    val fondoInicial = decimal("fondo_inicial", 12, 2)
+    val efectivoContado = decimal("efectivo_contado", 12, 2)
+    val nota = varchar("nota", 500).nullable()
 }

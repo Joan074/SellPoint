@@ -3,8 +3,12 @@ package org.joan.project.db
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import kotlinx.coroutines.Dispatchers
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.coroutineContext
 import org.jetbrains.exposed.sql.Database
 import org.jetbrains.exposed.sql.SchemaUtils
+import org.jetbrains.exposed.sql.Transaction
 import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
 import org.jetbrains.exposed.sql.transactions.transaction
 
@@ -37,27 +41,57 @@ object DatabaseFactory {
         val dataSource = HikariDataSource(config)
         Database.connect(dataSource)
 
-        transaction {
-            SchemaUtils.createMissingTablesAndColumns(
-                Clientes,
-                Empleados,
-                Categorias,
-                Proveedores,
-                Productos,
-                Promociones,
-                Ventas,
-                DetalleVenta,
-                FormasPago,
-                Pagos,
-                ProductoPromocion,
-                Tokens
-            )
-        }
+        crearEsquema()
         initialized = true
         } // end synchronized
     }
 
 
+    private val TABLAS = arrayOf(
+        Clientes,
+        Empleados,
+        Categorias,
+        Proveedores,
+        Productos,
+        Promociones,
+        Ventas,
+        DetalleVenta,
+        FormasPago,
+        Pagos,
+        ProductoPromocion,
+        Tokens,
+        Devoluciones,
+        DetalleDevolucion,
+        CierresCaja
+    )
+
+    /** Crea las tablas y columnas que falten sin tocar los datos que ya haya. */
+    internal fun crearEsquema() = transaction {
+        SchemaUtils.createMissingTablesAndColumns(*TABLAS)
+        cerrarAccesoPublico()
+    }
+
+    /**
+     * Supabase publica por internet las tablas sin RLS para quien tenga la clave pública, que va
+     * dentro de la app. Con RLS y sin políticas solo entra este servidor, que es el propietario.
+     */
+    private fun Transaction.cerrarAccesoPublico() {
+        val abiertas = exec(
+            "SELECT relname FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relkind = 'r' AND NOT relrowsecurity"
+        ) { rs -> buildSet { while (rs.next()) add(rs.getString(1)) } }.orEmpty()
+        TABLAS.map { it.nameInDatabaseCase() }.filter { it in abiertas }
+            .forEach { exec("ALTER TABLE $it ENABLE ROW LEVEL SECURITY") }
+    }
+
+    /** Marca que ya hay una transacción abierta en esta corrutina. */
+    private object EnTransaccion : AbstractCoroutineContextElement(Clave)
+    private object Clave : CoroutineContext.Key<EnTransaccion>
+
+    /**
+     * Ejecuta [block] en una transacción. Las llamadas anidadas se unen a la que ya está abierta;
+     * si no, cada una iría por su cuenta y un fallo a mitad de venta dejaría el stock descontado.
+     */
     suspend fun <T> dbQuery(block: suspend () -> T): T =
-        newSuspendedTransaction(Dispatchers.IO) { block() }
+        if (coroutineContext[Clave] != null) block()
+        else newSuspendedTransaction(Dispatchers.IO + EnTransaccion) { block() }
 }

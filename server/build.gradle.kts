@@ -7,9 +7,6 @@ plugins {
 
 application {
     mainClass.set("org.joan.project.ApplicationKt")
-    applicationDefaultJvmArgs = listOf(
-        "-Dio.ktor.development=true"
-    )
 }
 
 kotlin {
@@ -67,7 +64,7 @@ dependencies {
     implementation(libs.ktor.server.content.negotiation)
     implementation(libs.ktor.serialization.kotlinx.json)
     implementation(libs.ktor.server.call.logging)
-    implementation(libs.ktor.server.cors)
+    implementation(libs.ktor.server.status.pages)
     implementation(libs.ktor.server.resources)
 
     // Autenticación
@@ -94,8 +91,14 @@ dependencies {
     testImplementation(libs.kotlin.test.junit)
     testImplementation(libs.junit)
     testImplementation(libs.ktor.server.tests)
-    testImplementation(libs.testcontainers.core)
-    testImplementation(libs.testcontainers.postgresql)
+    testImplementation(libs.embedded.postgres)
     testImplementation(libs.ktor.client.content.negotiation)
     testImplementation(libs.kotlinx.serialization.json)
+}
+
+// Cada proceso arranca su propio PostgreSQL embebido, así que las clases pueden ir en paralelo
+tasks.test {
+    // Las variables de entorno tienen prioridad: sin esto los tests podrían usar una base de datos real
+    listOf("DB_URL", "DB_USER", "DB_PASSWORD", "ADMIN_PASSWORD").forEach { environment.remove(it) }
+    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 3)
 }

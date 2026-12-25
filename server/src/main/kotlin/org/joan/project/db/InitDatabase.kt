@@ -2,9 +2,13 @@ package org.joan.project.db
 
 import io.ktor.server.application.*
 import org.jetbrains.exposed.sql.*
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.transactions.transaction
-import org.mindrot.jbcrypt.BCrypt
+import org.joan.project.db.entidades.LONGITUD_MINIMA_CONTRASENA
+import org.joan.project.db.seguridad.Password
 import java.math.BigDecimal
+
+private const val CONTRASENA_INSEGURA = "admin"
 
 private val CATEGORIAS_SEED = listOf(
     "Salado", "Pan", "Dulce", "Frío", "Bolsas", "Varios",
@@ -36,22 +40,7 @@ fun initDatabase(app: Application) {
             
         """.trimIndent())
 
-        // Crear usuario admin por defecto si no existe
-        transaction {
-            val existe = Empleados.select { Empleados.usuario eq "admin" }.any()
-            if (!existe) {
-                val hashed = BCrypt.hashpw("admin", BCrypt.gensalt())
-                Empleados.insert {
-                    it[nombre] = "Administrador"
-                    it[usuario] = "admin"
-                    it[contraseña] = hashed
-                    it[rol] = "ADMIN"
-                }
-                app.log.info("👤 Usuario por defecto 'admin' creado con contraseña 'admin'")
-            } else {
-                app.log.info("ℹ️ Usuario 'admin' ya existe")
-            }
-        }
+        asegurarAdmin(app, System.getenv("ADMIN_PASSWORD") ?: System.getProperty("ADMIN_PASSWORD"))
 
         seedDatosIniciales(app)
 
@@ -68,6 +57,44 @@ fun initDatabase(app: Application) {
             
         """.trimIndent())
         throw e
+    }
+}
+
+/**
+ * Crea el primer administrador con [contrasena] (variable ADMIN_PASSWORD). Si el usuario 'admin' ya
+ * existe solo se toca cuando conserva la contraseña de fábrica 'admin'; cualquier otra se respeta.
+ */
+internal fun asegurarAdmin(app: Application, contrasena: String?) {
+    val nueva = contrasena?.takeIf { it.isNotBlank() }
+    if (nueva != null) require(nueva.length >= LONGITUD_MINIMA_CONTRASENA) {
+        "ADMIN_PASSWORD debe tener al menos $LONGITUD_MINIMA_CONTRASENA caracteres"
+    }
+    transaction {
+        val admin = Empleados.select { Empleados.usuario eq "admin" }.singleOrNull()
+        when {
+            admin == null -> {
+                val hayOtroAdmin = Empleados.selectAll().any { it[Empleados.rol].equals(ROL_ADMIN, ignoreCase = true) }
+                if (hayOtroAdmin) return@transaction
+                val clave = nueva
+                    ?: error("No hay ningún administrador: define ADMIN_PASSWORD para crear el usuario 'admin'")
+                Empleados.insert {
+                    it[nombre] = "Administrador"
+                    it[usuario] = "admin"
+                    it[contraseña] = Password.hash(clave)
+                    it[rol] = ROL_ADMIN
+                }
+                app.log.info("Usuario 'admin' creado con la contraseña de ADMIN_PASSWORD")
+            }
+            Password.verify(CONTRASENA_INSEGURA, admin[Empleados.contraseña]) -> {
+                if (nueva == null) {
+                    app.log.warn("INSEGURO: el usuario 'admin' conserva la contraseña de fábrica. Define ADMIN_PASSWORD y reinicia.")
+                } else {
+                    Empleados.update({ Empleados.id eq admin[Empleados.id] }) { it[contraseña] = Password.hash(nueva) }
+                    Tokens.deleteWhere { empleadoId eq admin[Empleados.id].value }
+                    app.log.info("La contraseña de fábrica de 'admin' se ha sustituido por la de ADMIN_PASSWORD")
+                }
+            }
+        }
     }
 }
 

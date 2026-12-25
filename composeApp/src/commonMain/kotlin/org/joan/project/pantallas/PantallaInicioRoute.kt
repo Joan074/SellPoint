@@ -21,6 +21,8 @@ fun PantallaInicioRoute(
 ) {
     val productos by productoVM.productos.collectAsState()
     val ventas    by ventaVM.ventas.collectAsState()
+    val errorProductos by productoVM.error.collectAsState()
+    val errorVentas    by ventaVM.error.collectAsState()
     val userName  = authVM.currentUser.collectAsState().value?.nombre
 
     val token = authVM.token.value
@@ -28,7 +30,7 @@ fun PantallaInicioRoute(
 
     LaunchedEffect(token) {
         if (token != null) {
-            if (productos.isEmpty()) productoVM.cargarProductos(token)
+            productoVM.cargarProductos(token)
             ventaVM.cargarVentasEntreFechas(token, hoy, hoy)
         }
     }
@@ -38,12 +40,12 @@ fun PantallaInicioRoute(
     val valorInventario = remember(productos) { productos.sumOf { it.precio * it.stock } }
     val bajoStock       = remember(productos) { productos.count { it.stock < 10 } }
     val ventasHoy       = remember(ventas) {
-        KpiUtils.ventasDeHoyIso(ventas, fechaIso = { it.fecha }, total = { it.total })
+        KpiUtils.ventasDeHoyIso(ventas, fechaIso = { it.fecha }, total = { it.importeNeto })
     }
 
     // ── Dashboard ─────────────────────────────────────────────────────────────
     val ultimasVentasHoy = remember(ventas) {
-        ventas.sortedByDescending { it.fecha }.take(5)
+        ventas.filterNot { it.anulada }.sortedByDescending { it.fecha }.take(5)
     }
     val productosBajoStock = remember(productos) {
         productos.filter { it.stock < 10 }.sortedBy { it.stock }
@@ -60,6 +62,15 @@ fun PantallaInicioRoute(
         ventasHoy          = ventasHoy,
         currency           = "€",
         ultimasVentasHoy   = ultimasVentasHoy,
-        productosBajoStock = productosBajoStock
+        productosBajoStock = productosBajoStock,
+        esAdmin            = authVM.esAdmin,
+        errorCarga         = errorProductos ?: errorVentas,
+        onCrearProducto    = { onSeleccion(Pantalla.Crear()) },
+        onSincronizar      = {
+            token?.let {
+                productoVM.cargarProductos(it)
+                ventaVM.cargarVentasEntreFechas(it, hoy, hoy)
+            }
+        }
     )
 }

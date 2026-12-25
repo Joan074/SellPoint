@@ -20,7 +20,8 @@ data class ProductoResponse(
     val categoria: CategoriaSimpleResponse,
     val proveedor: ProveedorSimpleResponse,
     val imagenUrl: String? = null,
-    val activo: Boolean? = null  // Aquí lo haces opcional
+    val activo: Boolean? = null,  // Aquí lo haces opcional
+    val ivaPorcentaje: Double = CalculoVenta.IVA_POR_DEFECTO
 )
 
 
@@ -39,8 +40,18 @@ data class VentaResponse(
     val estado: String,
     val metodoPago: String,
     val items: List<ItemVentaResponse>,
-    val numeroTicket: String? = null
-)
+    val numeroTicket: String? = null,
+    val descuento: Double = 0.0,
+    val desgloseIva: List<DesgloseIva> = emptyList(),
+    val devuelto: Double = 0.0
+) {
+    val anulada: Boolean get() = estado == "ANULADA"
+
+    /** Lo que de verdad ha ingresado esta venta. Es lo que deben sumar los reportes. */
+    val importeNeto: Double
+        get() = if (anulada) 0.0
+                else CalculoVenta.aEuros(CalculoVenta.aCentimos(total) - CalculoVenta.aCentimos(devuelto))
+}
 
 @Serializable
 data class ItemVentaResponse(
@@ -51,7 +62,9 @@ data class ItemVentaResponse(
     val precioUnitario: Double,
     val descuento: Double,
     val subtotal: Double,
-    val promocionId: Int? = null
+    val promocionId: Int? = null,
+    val ivaPorcentaje: Double? = null,
+    val cantidadDevuelta: Int = 0
 )
 
 

@@ -155,7 +155,17 @@ private val EMPLEADO_DEMO  = EmpleadoSimpleResponse(0, "Joan")
 private val EMPLEADO_DEMO2 = EmpleadoSimpleResponse(1, "María")
 
 private fun item(pid: Int, nombre: String, precio: Double, cantidad: Int, barras: String = ""): ItemVentaResponse =
-    ItemVentaResponse(pid, barras, nombre, cantidad, precio, 0.0, precio * cantidad)
+    ItemVentaResponse(
+        pid, barras, nombre, cantidad, precio, 0.0, precio * cantidad,
+        ivaPorcentaje = CalculoVenta.IVA_POR_DEFECTO
+    )
+
+internal fun calcularVenta(items: List<ItemVentaResponse>, descuento: Double = 0.0) = CalculoVenta.calcular(
+    items.map {
+        CalculoVenta.Linea(it.precioUnitario, it.cantidad, it.ivaPorcentaje ?: CalculoVenta.IVA_POR_DEFECTO)
+    },
+    descuento
+)
 
 private fun venta(
     id: Int,
@@ -172,9 +182,7 @@ private fun venta(
     val m   = hora.substringAfter(":").toInt()
     val ldt = LocalDateTime(base.year, base.month, base.dayOfMonth, h, m, 0)
 
-    val subtotal = items.sumOf { it.subtotal }
-    val iva      = subtotal * 0.21
-    val total    = subtotal + iva
+    val calculo  = calcularVenta(items)
     val cliente  = clienteId?.let { cid ->
         CLIENTES_DEMO.find { it.id == cid }?.let { ClienteSimpleResponse(it.id, it.nombre) }
     }
@@ -182,7 +190,11 @@ private fun venta(
     val dateTag  = ldt.date.toString().replace("-", "")
     val ticket   = "T-$dateTag-${1000 + id}"
 
-    return VentaResponse(id, cliente, empleado, fecha, subtotal, iva, total, "COMPLETADA", metodoPago, items, ticket)
+    return VentaResponse(
+        id, cliente, empleado, fecha,
+        CalculoVenta.aEuros(calculo.base), CalculoVenta.aEuros(calculo.iva), CalculoVenta.aEuros(calculo.total),
+        "COMPLETADA", metodoPago, items, ticket, desgloseIva = calculo.desglose
+    )
 }
 
 private fun generarVentasDemo(): List<VentaResponse> {

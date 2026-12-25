@@ -46,9 +46,6 @@ kotlin {
                 // Image loading with Coil3
                 implementation("io.coil-kt.coil3:coil-compose:3.0.4")
 
-                // Charts
-                implementation("io.github.koalaplot:koalaplot-core:0.6.3")
-
                 // Date/time multiplatform
                 implementation("org.jetbrains.kotlinx:kotlinx-datetime:0.6.0")
 
@@ -81,6 +78,13 @@ kotlin {
 
                 // Coil3 OkHttp network fetcher (JVM desktop)
                 implementation("io.coil-kt.coil3:coil-network-okhttp:3.0.4")
+            }
+        }
+
+        val desktopTest by getting {
+            dependencies {
+                @OptIn(org.jetbrains.compose.ExperimentalComposeLibrary::class)
+                implementation(compose.uiTest)
             }
         }
 

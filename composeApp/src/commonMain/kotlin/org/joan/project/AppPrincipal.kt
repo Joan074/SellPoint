@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.joan.project.db.entidades.EmpleadoResponse
 import org.joan.project.pantallas.*
+import org.joan.project.pantallas.productos.EstadoProductos
 import org.joan.project.viewmodel.AuthViewModel
 import org.joan.project.viewmodel.CategoriaViewModel
 import org.joan.project.viewmodel.ClienteViewModel
@@ -32,6 +33,7 @@ fun AppPrincipal(
     val clienteViewModel: ClienteViewModel = koinInject()
 
     var pantalla by remember { mutableStateOf<Pantalla>(Pantalla.Inicio) }
+    val estadoProductos = remember { EstadoProductos() }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
     val isMobile = maxWidth < 600.dp
@@ -79,28 +81,19 @@ fun AppPrincipal(
                     Pantalla.Listado -> PantallaProductos(
                         authViewModel = authViewModel,
                         productoViewModel = productoViewModel,
-                        onCrearProductoClick = { pantalla = Pantalla.Crear },
+                        estado = estadoProductos,
+                        onCrearProductoClick = { pantalla = Pantalla.Crear(it) },
                         onVolverClick = { pantalla = Pantalla.Inicio },
                         onEditarProductoClick = { pantalla = Pantalla.Editar(it) }
                     )
-                    Pantalla.Crear -> PantallaCrearProducto(
+                    is Pantalla.Crear, is Pantalla.Editar -> PantallaFichaProducto(
+                        producto = (actual as? Pantalla.Editar)?.producto,
+                        codigoInicial = (actual as? Pantalla.Crear)?.codigoBarras,
                         token = authViewModel.token.value ?: "",
                         productoViewModel = productoViewModel,
                         categoriaViewModel = categoriaViewModel,
                         proveedorViewModel = proveedorViewModel,
-                        onProductoCreado = {
-                            productoViewModel.cargarProductos(authViewModel.token.value ?: "")
-                            pantalla = Pantalla.Listado
-                        },
-                        onVolverClick = { pantalla = Pantalla.Listado }
-                    )
-
-
-                    is Pantalla.Editar -> PantallaEditarProducto(
-                        producto = actual.producto,
-                        token = authViewModel.token.value ?: "",
-                        viewModel = productoViewModel,
-                        onProductoActualizado = {
+                        onGuardado = {
                             productoViewModel.cargarProductos(authViewModel.token.value ?: "")
                             pantalla = Pantalla.Listado
                         },
@@ -122,18 +115,20 @@ fun AppPrincipal(
                         onVolverClick = { pantalla = Pantalla.Inicio }
                     )
 
+                    Pantalla.CierreCaja -> PantallaCierreCaja(onVolverClick = { pantalla = Pantalla.Inicio })
+
+                    Pantalla.Empleados -> PantallaEmpleados(
+                        onSesionCerrada = onLogout,
+                        onVolverClick = { pantalla = Pantalla.Inicio }
+                    )
+
                     Pantalla.Clientes -> PantallaClientes(
                         authViewModel   = authViewModel,
                         clienteViewModel = clienteViewModel,
                         onVolverClick   = { pantalla = Pantalla.Inicio }
                     )
                     Pantalla.ReporteVentas -> PantallaReporteVentas(
-                        onVolverClick = { pantalla = Pantalla.Inicio },
-                        onGraficosClick = { ventas -> pantalla = Pantalla.Graficos(ventas) }
-                    )
-                    is Pantalla.Graficos -> PantallaGraficosVentas(
-                        ventas = actual.ventas,
-                        onVolverClick = { pantalla = Pantalla.ReporteVentas }
+                        onVolverClick = { pantalla = Pantalla.Inicio }
                     )
                 }
             }
