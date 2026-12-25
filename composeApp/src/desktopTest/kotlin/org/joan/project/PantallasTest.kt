@@ -1,12 +1,14 @@
 package org.joan.project
 
 import androidx.compose.runtime.*
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.*
 import com.russhwolf.settings.PreferencesSettings
 import com.russhwolf.settings.Settings
 import com.sun.net.httpserver.HttpServer
 import org.joan.project.pantallas.*
 import org.joan.project.pantallas.Pantalla
+import org.joan.project.scanner.LectorCodigos
 import org.joan.project.util.ServerConfig
 import org.joan.project.viewmodel.*
 import org.joan.project.visual.SellPointTheme
@@ -71,19 +73,108 @@ class PantallasTest {
     @Test
     fun `cobrar en efectivo guarda el PVP y muestra el cambio`() = pantalla({ PantallaCobrar(onVolverClick = {}) }) {
         val producto = PRODUCTOS_DEMO.first()
+        val antes = ventas.ventas.value.map { it.id }.toSet()
         esperar(hasText(producto.nombre))
         pulsar(onAllNodesWithText(producto.nombre).onFirst())
         pulsar(onAllNodesWithText("+50€").onFirst())
         onNodeWithText("Finalizar venta").performClick()
         esperar(hasText("Venta completada"))
 
-        onAllNodesWithText("Total: ", substring = true).onFirst().assertExists()
-        onNode(hasText("Cambio: ", substring = true)).assertExists()
-        val venta = ventas.ventas.value.single { v -> VENTAS_DEMO.none { it.id == v.id } }
+        onNodeWithText("Cambio a devolver").assertExists()
+        onNodeWithText("2 × 20 € + 5 € + 2 € + 1 € + 50 cts + 20 cts + 10 cts").assertExists()
+        onNodeWithText("Entregado en efectivo").assertExists()
+        val venta = ventas.ventas.value.single { it.id !in antes }
         assertEquals(producto.precio, venta.total)
 
-        onNodeWithText("Cerrar").performClick()
+        onNodeWithText("Siguiente venta").performClick()
         onNodeWithText("Finalizar venta").assertIsNotEnabled()
+    }
+
+    /** Reloj del lector: solo avanza entre una acción y otra, así el resultado no depende de la velocidad del equipo. */
+    private var relojLector = 0L
+
+    /** Teclea como un lector: los dígitos seguidos y al final Intro. */
+    private fun ComposeUiTest.escanear(codigo: String) {
+        relojLector += 1000
+        val nodo = onAllNodes(isRoot()).onLast()
+        nodo.performKeyInput {
+            codigo.forEach { pressKey(Key(java.awt.event.KeyEvent.VK_0 + it.digitToInt()), 1) }
+            pressKey(Key.Enter, 1)
+        }
+        mainClock.advanceTimeBy(300)
+    }
+
+    private fun ComposeUiTest.tecla(tecla: Key) {
+        relojLector += 1000
+        onAllNodes(isRoot()).onLast().performKeyInput { pressKey(tecla) }
+        mainClock.advanceTimeBy(300)
+    }
+
+    private fun ComposeUiTest.linea(nombre: String, cantidad: Int, elegida: Boolean = true) =
+        onNode(hasText(nombre) and hasText("$cantidad") and (if (elegida) isSelected() else isNotSelected()))
+            .assertExists()
+
+    @Test
+    fun `se vende solo con el lector y el teclado`() = pantalla({ PantallaCobrar(lector = LectorCodigos { relojLector }, onVolverClick = {}) }) {
+        val (a, b) = PRODUCTOS_DEMO
+        esperar(hasText(a.nombre))
+        mainClock.advanceTimeBy(300)
+        escanear(a.codigoBarras!!)
+        escanear(b.codigoBarras!!)
+        escanear(b.codigoBarras!!)
+        linea(a.nombre, 1, elegida = false)
+        linea(b.nombre, 2)
+
+        tecla(Key.DirectionUp)
+        tecla(Key.NumPadAdd)
+        linea(a.nombre, 2)
+        tecla(Key.DirectionDown)
+        tecla(Key.Delete)
+        onAllNodes(hasText(b.nombre) and isSelectable()).assertCountEquals(0)
+
+        // Un código desconocido se avisa y no cambia nada
+        escanear("9999999999999")
+        esperar(hasText("No hay ningún producto con el código 9999999999999"))
+        linea(a.nombre, 2)
+
+        val antes = ventas.ventas.value.map { it.id }.toSet()
+        tecla(Key.F7)
+        tecla(Key.F9)
+        esperar(hasText("Venta completada"))
+        onNodeWithText("Total cobrado").assertExists()
+        val venta = ventas.ventas.value.single { it.id !in antes }
+        assertEquals("TARJETA", venta.metodoPago)
+        assertEquals(2, venta.items.single().cantidad)
+
+        // Escanear al siguiente cliente cierra el resumen
+        escanear(b.codigoBarras!!)
+        onNodeWithText("Venta completada").assertDoesNotExist()
+        linea(b.nombre, 1)
+    }
+
+    @Test
+    fun `escanear no ensucia el efectivo ni la busqueda`() = pantalla({ PantallaCobrar(lector = LectorCodigos { relojLector }, onVolverClick = {}) }) {
+        val a = PRODUCTOS_DEMO.first()
+        esperar(hasText(a.nombre))
+        mainClock.advanceTimeBy(300)
+        escanear(a.codigoBarras!!)
+        pulsar(onNodeWithText("+20€"))
+        val efectivo = onNode(hasSetTextAction() and hasText("ntregado", substring = true))
+        pulsar(efectivo)
+        escanear(a.codigoBarras!!)
+        linea(a.nombre, 2)
+        efectivo.assert(hasText("20,00"))
+
+        tecla(Key.F2)
+        val buscador = onNode(hasSetTextAction() and hasText("Buscar o escanear", substring = true))
+        buscador.assertIsFocused()
+        escanear(a.codigoBarras!!)
+        linea(a.nombre, 3)
+        buscador.performTextInput("croquetas")
+        mainClock.advanceTimeBy(300)
+        tecla(Key.Enter)
+        linea("Croquetas 500g", 1)
+        buscador.assert(hasText("").or(hasText("Buscar o escanear código")))
     }
 
     @Test
