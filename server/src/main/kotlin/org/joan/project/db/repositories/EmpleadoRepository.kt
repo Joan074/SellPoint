@@ -7,9 +7,8 @@ import org.joan.project.db.DatabaseFactory.dbQuery
 import org.joan.project.db.entidades.EmpleadoLoginRequest
 import org.joan.project.db.entidades.EmpleadoRequest
 import org.joan.project.db.entidades.EmpleadoResponse
+import org.joan.project.db.entidades.LONGITUD_MINIMA_CONTRASENA
 import org.joan.project.db.seguridad.Password
-
-const val LONGITUD_MINIMA_CONTRASENA = 8
 
 class EmpleadoRepository {
 

@@ -101,6 +101,7 @@ class PantallasTest {
             when (actual) {
                 Pantalla.Inicio -> PantallaInicioRoute(onSeleccion = {}, onCerrarSesion = {}, onAjustesClick = {})
                 Pantalla.Clientes -> PantallaClientes(onVolverClick = {})
+                Pantalla.Empleados -> PantallaEmpleados(onSesionCerrada = {}, onVolverClick = {})
                 else -> PantallaCierreCaja(onVolverClick = {})
             }
         }) {
@@ -111,6 +112,9 @@ class PantallasTest {
             esperar(hasText("Guardar"))
             onNodeWithText("Cancelar").performClick()
             actual = Pantalla.CierreCaja
+            esperar(hasText("no está disponible en el modo demo", substring = true))
+            actual = Pantalla.Empleados
+            esperar(hasContentDescription("Nuevo empleado"))
             esperar(hasText("no está disponible en el modo demo", substring = true))
         }
     }

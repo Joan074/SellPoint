@@ -25,6 +25,8 @@ data class EmpleadoCreateRequest(
     val rol: String
 )
 
+const val LONGITUD_MINIMA_CONTRASENA = 8
+
 @Serializable
 data class EmpleadoRequest(
     val nombre: String,

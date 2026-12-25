@@ -89,6 +89,9 @@ val appModule = module {
     single { CajaService(get(), get()) }
     single { CajaViewModel(get()) }
 
+    single { EmpleadoService(get(), get()) }
+    single { EmpleadoViewModel(get()) }
+
 
 
 }

@@ -108,6 +108,10 @@ Los sistemas TPV comerciales suelen ser caros, cerrados y difíciles de personal
 - Resumen de últimas ventas y productos con stock crítico en el inicio
 - Anulación de ventas y devoluciones totales o parciales; ambas se descuentan de los totales
 
+### Empleados (solo administradores)
+- Alta de cajeros y administradores, edición y eliminación
+- Cambio de contraseñas; al cambiarla se cierran las sesiones de ese empleado
+
 ### Cierre de caja
 - Resumen por método de pago desde el último cierre
 - Comparación del efectivo esperado con el contado e historial de cierres
@@ -327,7 +331,7 @@ SellPoint/
 | ✅ | Devoluciones y anulaciones |
 | ✅ | Cierre de caja |
 | ✅ | IVA por producto |
-| 🔄 | Pantalla de gestión de empleados |
+| ✅ | Gestión de empleados desde la app |
 | 🔄 | Exportación de reportes a CSV/Excel |
 | ✅ | Tests unitarios, de integración y de interfaz |
 | 🔄 | Modo multi-negocio / multi-tienda |

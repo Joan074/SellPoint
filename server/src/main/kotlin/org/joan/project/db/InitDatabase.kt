@@ -4,7 +4,7 @@ import io.ktor.server.application.*
 import org.jetbrains.exposed.sql.*
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.transactions.transaction
-import org.joan.project.db.repositories.LONGITUD_MINIMA_CONTRASENA
+import org.joan.project.db.entidades.LONGITUD_MINIMA_CONTRASENA
 import org.joan.project.db.seguridad.Password
 import java.math.BigDecimal
 
