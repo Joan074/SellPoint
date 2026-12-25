@@ -19,7 +19,7 @@ Los sistemas TPV comerciales suelen ser caros, cerrados y difíciles de personal
 - Llevar el control de su stock en tiempo real
 - Generar tickets PDF con los datos del negocio y el logo
 - Ver estadísticas de ventas sin depender de servicios de terceros
-- Funcionar tanto en local como conectado a la nube (Railway)
+- Funcionar tanto en local como conectado a la nube (Render)
 
 ---
 
@@ -62,7 +62,7 @@ Los sistemas TPV comerciales suelen ser caros, cerrados y difíciles de personal
 | **Base de datos** | PostgreSQL |
 | **Autenticación** | JWT + bcrypt |
 | **Inyección de dependencias** | Koin |
-| **Hosting** | Railway |
+| **Hosting** | Render (Docker) |
 | **Generación de PDF** | OpenPDF (iText fork) |
 | **Gráficos** | Koalaplot |
 | **Carga de imágenes** | Landscapist + Coil 3 |
@@ -79,7 +79,8 @@ Los sistemas TPV comerciales suelen ser caros, cerrados y difíciles de personal
 - Descuentos globales (porcentaje o importe fijo)
 - Métodos de pago: efectivo (con cálculo de cambio), tarjeta y Bizum
 - Selector de cliente asociado a la venta
-- Resumen de venta al finalizar
+- Resumen de venta al finalizar, con el cambio a devolver
+- Protección contra cobros duplicados si se reintenta tras un fallo de red
 
 ### Gestión de productos
 - Listado con búsqueda, filtro por categoría y orden
@@ -87,6 +88,7 @@ Los sistemas TPV comerciales suelen ser caros, cerrados y difíciles de personal
 - Control de stock con alerta visual para stock bajo (< 10 unidades)
 - Asignación de categoría y proveedor
 - Soporte de código de barras
+- Tipo de IVA por producto (21, 10, 4 o 0 %), siempre incluido en el precio
 
 ### Proveedores
 - Listado completo con búsqueda
@@ -95,6 +97,7 @@ Los sistemas TPV comerciales suelen ser caros, cerrados y difíciles de personal
 
 ### Clientes
 - Listado con búsqueda por nombre o teléfono
+- Alta, edición y eliminación (los clientes con ventas no se pueden eliminar)
 - Avatar generado automáticamente a partir de la inicial
 - Ordenación ascendente/descendente
 
@@ -103,12 +106,26 @@ Los sistemas TPV comerciales suelen ser caros, cerrados y difíciles de personal
 - Navegación a pantalla de gráficos interactivos (Koalaplot)
 - KPIs en el dashboard: total productos, valor de inventario, ventas del día, bajo stock
 - Resumen de últimas ventas y productos con stock crítico en el inicio
+- Anulación de ventas y devoluciones totales o parciales; ambas se descuentan de los totales
+
+### Cierre de caja
+- Resumen por método de pago desde el último cierre
+- Comparación del efectivo esperado con el contado e historial de cierres
+
+### Permisos
+
+| Acción | Cajero | Administrador |
+|---|---|---|
+| Cobrar, crear y editar clientes, cerrar caja | ✅ | ✅ |
+| Anular ventas | Solo las suyas de hoy | ✅ |
+| Devoluciones y precios especiales | — | ✅ |
+| Eliminar clientes; crear, editar y eliminar productos, categorías, proveedores y empleados | — | ✅ |
 
 ### Tickets PDF
 - Generación de ticket de 80 mm compatible con impresoras térmicas
 - Cabecera con logo del negocio, nombre, dirección, teléfono y CIF
 - Tabla de productos con descripción, cantidad, precio unitario e importe
-- Desgloses de IVA, descuento y total
+- Desglose por tipo de IVA, descuento y total
 - Nombre del cliente y del cajero asociados a la venta
 - Apertura automática con el visor de PDF del sistema
 
@@ -151,8 +168,10 @@ Cada pantalla tiene su ViewModel con `StateFlow` y se comunica con la API a trav
 ```
 server/src/main/kotlin/org/joan/project/
 ├── Application.kt          # Punto de entrada, configuración Ktor
-├── Routing.kt              # Definición de todos los endpoints REST
-├── Security.kt             # Configuración JWT
+├── Routing.kt              # Montaje de las rutas
+├── rutas/                  # Endpoints REST por área
+├── Security.kt             # JWT, sesiones y permisos
+├── Errores.kt              # Traducción de errores a respuestas JSON
 ├── Serialization.kt        # Configuración de kotlinx.serialization
 └── db/
     ├── DatabaseFactory.kt  # Conexión y configuración de Exposed
@@ -162,7 +181,7 @@ server/src/main/kotlin/org/joan/project/
     └── repositories/       # Repositorios por entidad (CRUD)
 ```
 
-Los endpoints siguen una estructura REST estándar bajo autenticación JWT. El backend se puede desplegar en cualquier plataforma compatible con JVM; actualmente se usa **Railway**.
+Los endpoints siguen una estructura REST estándar bajo autenticación JWT. El backend se puede desplegar en cualquier plataforma compatible con JVM; se incluye configuración para **Render** (ver [Despliegue](#despliegue)).
 
 ---
 
@@ -184,10 +203,10 @@ cd SellPoint
 
 ### Variables de entorno
 
-El servidor lee su configuración desde un archivo `.env` en la raíz. Copia el ejemplo incluido y rellena los valores:
+El servidor lee su configuración desde `server/.env`. Copia el ejemplo incluido y rellena los valores:
 
 ```bash
-cp .env.example .env
+cp .env.example server/.env
 ```
 
 Contenido del `.env`:
@@ -199,8 +218,11 @@ DB_USER=postgres
 DB_PASSWORD=tu_contraseña_aqui
 
 # JWT — genera un secreto seguro con:
-# node -e "require('crypto').randomBytes(32).toString('hex') |> console.log"
+# node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 JWT_SECRET=cambia_esto_por_un_secreto_seguro
+
+# Contraseña inicial del usuario 'admin' (mínimo 8 caracteres)
+ADMIN_PASSWORD=elige_una_contraseña
 ```
 
 > **Importante:** el archivo `.env` está en `.gitignore` y nunca debe subirse al repositorio.
@@ -231,6 +253,24 @@ Al iniciar, la aplicación pedirá usuario y contraseña. Si no hay servidor dis
 | `DB_USER` | Usuario de la base de datos | `postgres` |
 | `DB_PASSWORD` | Contraseña de la base de datos | `mi_contraseña` |
 | `JWT_SECRET` | Clave secreta para firmar los tokens JWT | `a3f8c2...` (cadena hex larga) |
+| `ADMIN_PASSWORD` | Contraseña inicial de `admin`. Obligatoria si aún no hay ningún administrador | |
+| `PORT` | Puerto del servidor (opcional, 8080 por defecto) | `8080` |
+
+---
+
+## Tests
+
+```bash
+./gradlew :server:test :composeApp:desktopTest --parallel
+```
+
+Los tests del servidor arrancan su propio PostgreSQL embebido: no hace falta Docker ni una base de datos, y nunca usan la de `server/.env`. GitHub Actions los ejecuta en cada push a `main` y en cada pull request.
+
+---
+
+## Despliegue
+
+`render.yaml` y `Dockerfile` permiten desplegar la API en Render desde **New → Blueprint**. Render pedirá `DB_URL`, `DB_USER`, `DB_PASSWORD` y `ADMIN_PASSWORD`, y generará `JWT_SECRET`. Al arrancar, el servidor crea las tablas y columnas que falten sin borrar datos.
 
 ---
 
@@ -253,7 +293,7 @@ SellPoint/
 ├── server/                             # API REST
 │   └── src/main/kotlin/.../
 │       ├── Application.kt              # Arranque del servidor Ktor
-│       ├── Routing.kt                  # Endpoints REST
+│       ├── rutas/                      # Endpoints REST
 │       └── db/
 │           ├── Entidades.kt            # Tablas Exposed (ORM)
 │           └── repositories/          # Repositorios por entidad
@@ -283,10 +323,13 @@ SellPoint/
 | ✅ | Ajustes del negocio (logo, datos fiscales) |
 | ✅ | Selector de cliente en el cobro |
 | 🔄 | App Android nativa |
-| 🔄 | Control de roles y permisos (RBAC) |
-| 🔄 | Gestión de devoluciones y abonos |
+| ✅ | Control de roles y permisos |
+| ✅ | Devoluciones y anulaciones |
+| ✅ | Cierre de caja |
+| ✅ | IVA por producto |
+| 🔄 | Pantalla de gestión de empleados |
 | 🔄 | Exportación de reportes a CSV/Excel |
-| 🔄 | Tests unitarios e integración |
+| ✅ | Tests unitarios, de integración y de interfaz |
 | 🔄 | Modo multi-negocio / multi-tienda |
 
 ---

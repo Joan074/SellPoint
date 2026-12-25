@@ -17,6 +17,9 @@ class VentaViewModel(
     private val _ventas = MutableStateFlow<List<VentaResponse>>(emptyList())
     val ventas: StateFlow<List<VentaResponse>> = _ventas
 
+    /** Ventas del modo demo, incluidas las hechas en esta sesión. */
+    private val ventasDemo by lazy { MutableStateFlow(VENTAS_DEMO) }
+
     fun cargarVentasEntreFechas(
         token: String,
         desde: LocalDate,
@@ -26,15 +29,15 @@ class VentaViewModel(
     ) {
         if (token == DEMO_TOKEN) {
             val desdeStr = LocalDateTime(desde, LocalTime(0, 0, 0)).toString()
-            val hastaStr = LocalDateTime(hasta, LocalTime(23, 59, 59)).toString()
-            _ventas.value = VENTAS_DEMO.filter { it.fecha >= desdeStr && it.fecha <= hastaStr }
+            val hastaStr = LocalDateTime(hasta, LocalTime(23, 59, 59, 999_999_000)).toString()
+            _ventas.value = ventasDemo.value.filter { it.fecha >= desdeStr && it.fecha <= hastaStr }
             onSuccess()
             return
         }
         scope.launch {
             try {
                 val desdeStr = LocalDateTime(desde, LocalTime(0, 0, 0)).toString()
-                val hastaStr = LocalDateTime(hasta, LocalTime(23, 59, 59)).toString()
+                val hastaStr = LocalDateTime(hasta, LocalTime(23, 59, 59, 999_999_000)).toString()
                 _ventas.value = ventaService.getVentasEntreFechas(token, desdeStr, hastaStr)
                 onSuccess()
             } catch (e: Exception) {
@@ -61,26 +64,30 @@ class VentaViewModel(
                     cantidad       = req.cantidad,
                     precioUnitario = precio,
                     descuento      = 0.0,
-                    subtotal       = precio * req.cantidad
+                    subtotal       = precio * req.cantidad,
+                    ivaPorcentaje  = prod.ivaPorcentaje
                 )
             }
-            val subtotal = items.sumOf { it.subtotal }
-            val iva      = subtotal * 0.21
+            val calculo  = calcularVenta(items, ventaRequest.descuento)
             val now      = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
             val dateTag  = now.date.toString().replace("-", "")
             val demo = VentaResponse(
                 id           = (System.currentTimeMillis() % 100000).toInt(),
-                cliente      = null,
+                cliente      = CLIENTES_DEMO.find { it.id == ventaRequest.clienteId }
+                    ?.let { ClienteSimpleResponse(it.id, it.nombre) },
                 empleado     = EmpleadoSimpleResponse(0, "Demo"),
                 fecha        = now.toString(),
-                subtotal     = subtotal,
-                iva          = iva,
-                total        = subtotal + iva,
+                subtotal     = CalculoVenta.aEuros(calculo.base),
+                iva          = CalculoVenta.aEuros(calculo.iva),
+                total        = CalculoVenta.aEuros(calculo.total),
                 estado       = "COMPLETADA",
                 metodoPago   = ventaRequest.metodoPago,
                 items        = items,
-                numeroTicket = "T-$dateTag-${(System.currentTimeMillis() % 9000 + 1000).toInt()}"
+                numeroTicket = "T-$dateTag-${(System.currentTimeMillis() % 9000 + 1000).toInt()}",
+                descuento    = CalculoVenta.aEuros(calculo.descuento),
+                desgloseIva  = calculo.desglose
             )
+            ventasDemo.value += demo
             onSuccess(demo)
             return
         }
@@ -101,6 +108,14 @@ class VentaViewModel(
         onSuccess: (VentaResponse) -> Unit,
         onError: (String) -> Unit
     ) {
+        if (token == DEMO_TOKEN) {
+            val anulada = ventasDemo.value.find { it.id == ventaId }?.copy(estado = "ANULADA")
+                ?: return onError("Venta no encontrada")
+            ventasDemo.value = ventasDemo.value.map { if (it.id == ventaId) anulada else it }
+            _ventas.value = _ventas.value.map { if (it.id == ventaId) anulada else it }
+            onSuccess(anulada)
+            return
+        }
         scope.launch {
             try {
                 val anulada = ventaService.anularVenta(token, ventaId)
@@ -110,6 +125,12 @@ class VentaViewModel(
                 onError(e.message ?: "Error al anular la venta")
             }
         }
+    }
+
+    suspend fun devolver(token: String, ventaId: Int, request: DevolucionRequest) {
+        exigirServidor(token)
+        val venta = ventaService.devolver(token, ventaId, request)
+        _ventas.value = _ventas.value.map { if (it.id == ventaId) venta else it }
     }
 
     fun limpiarVentas() { _ventas.value = emptyList() }

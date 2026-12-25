@@ -23,15 +23,32 @@ class ProductoRepository {
     }
 
 
+    private fun validar(request: ProductoRequest) {
+        require(request.nombre.isNotBlank()) { "El nombre es obligatorio" }
+        require(request.precio.isFinite() && request.precio >= 0) { "El precio no puede ser negativo" }
+        require(request.ivaPorcentaje == null || request.ivaPorcentaje!! in 0.0..100.0) { "Tipo de IVA inválido" }
+    }
+
+    private fun comprobarCodigoLibre(codigo: String?, idPropio: Int?) {
+        if (codigo == null) return
+        val ocupado = Productos.select { Productos.codigoBarras eq codigo }
+            .any { it[Productos.id].value != idPropio }
+        if (ocupado) throw ConflictoException("Ese código de barras ya está en uso por otro producto.")
+    }
+
     suspend fun create(productoRequest: ProductoRequest): ProductoResponse = dbQuery {
+        validar(productoRequest)
+        val codigo = productoRequest.codigoBarras?.trim()?.ifBlank { null }
+        comprobarCodigoLibre(codigo, null)
         val insert = Productos.insert {
             it[nombre] = productoRequest.nombre
             it[precio] = productoRequest.precio.toBigDecimal()
             it[stock] = productoRequest.stock
             it[categoriaId] = productoRequest.categoriaId
             it[proveedorId] = productoRequest.proveedorId
-            productoRequest.codigoBarras?.let { cb -> it[codigoBarras] = cb }
+            it[codigoBarras] = codigo
             productoRequest.imagenUrl?.let { url -> it[Productos.imagenUrl] = url } // ← AÑADIDO
+            productoRequest.ivaPorcentaje?.let { iva -> it[ivaPorcentaje] = iva.toBigDecimal() }
         }
 
 
@@ -43,16 +60,9 @@ class ProductoRepository {
     }
 
     suspend fun update(id: Int, productoRequest: ProductoRequest): Boolean = dbQuery {
-        // Verificar código de barras duplicado solo si se proporciona uno
-        if (!productoRequest.codigoBarras.isNullOrBlank()) {
-            val otroProductoConMismoCodigo = Productos.select {
-                (Productos.codigoBarras eq productoRequest.codigoBarras) and
-                        (Productos.id neq id)
-            }.count() > 0
-            if (otroProductoConMismoCodigo) {
-                throw IllegalArgumentException("Ese código de barras ya está en uso por otro producto.")
-            }
-        }
+        validar(productoRequest)
+        val codigo = productoRequest.codigoBarras?.trim()?.ifBlank { null }
+        comprobarCodigoLibre(codigo, id)
 
         // Actualización del producto
         val updatedRows = Productos.update({ Productos.id eq id }) {
@@ -61,8 +71,9 @@ class ProductoRepository {
             it[stock] = productoRequest.stock
             it[categoriaId] = productoRequest.categoriaId
             it[proveedorId] = productoRequest.proveedorId
-            productoRequest.codigoBarras?.let { cb -> it[codigoBarras] = cb }
+            it[codigoBarras] = codigo
             productoRequest.imagenUrl?.let { url -> it[imagenUrl] = url } // ← AÑADIDO
+            productoRequest.ivaPorcentaje?.let { iva -> it[ivaPorcentaje] = iva.toBigDecimal() }
         }
 
 
@@ -79,13 +90,14 @@ class ProductoRepository {
     }
 
 
+    /**
+     * El stock puede quedar en negativo: significa que se ha vendido más de lo que constaba.
+     * Recortarlo a cero hacía que al anular la venta aparecieran unidades inexistentes.
+     */
     suspend fun restarStock(id: Int, cantidad: Int): Boolean = dbQuery {
         Productos.update({ Productos.id eq id }) {
             with(SqlExpressionBuilder) {
-                it.update(stock, case()
-                    .When(stock greater cantidad, stock - cantidad)
-                    .Else(intLiteral(0))
-                )
+                it.update(stock, stock - cantidad)
             }
         } > 0
     }
@@ -102,11 +114,12 @@ class ProductoRepository {
 
     suspend fun buscarProductosPorNombre(term: String): List<ProductoResponse> = dbQuery {
         (Productos.innerJoin(Categorias).innerJoin(Proveedores))
-            .select { Productos.nombre like "%${term}%" }
+            .select { (Productos.nombre like "%${term}%") and (Productos.activo eq true) }
             .map { toProductoResponse(it) }
     }
 
     suspend fun actualizarPrecio(id: Int, nuevoPrecio: Double): Boolean = dbQuery {
+        require(nuevoPrecio.isFinite() && nuevoPrecio >= 0) { "El precio no puede ser negativo" }
         Productos.update({ Productos.id eq id }) {
             it[precio] = nuevoPrecio.toBigDecimal()
         } > 0
@@ -136,7 +149,8 @@ class ProductoRepository {
                 row[Proveedores.id].value,
                 row[Proveedores.nombre]
             ),
-            activo = row[Productos.activo]  // agrega campo activo al data class ProductoResponse
+            activo = row[Productos.activo],
+            ivaPorcentaje = row[Productos.ivaPorcentaje].toDouble()
         )
     }
 

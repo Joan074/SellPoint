@@ -41,17 +41,19 @@ data class ProductoRequest(
     val categoriaId: Int,
     val proveedorId: Int,
     val codigoBarras: String? = null,
-    val imagenUrl: String? = null // ← AÑADIDO
+    val imagenUrl: String? = null, // ← AÑADIDO
+    val ivaPorcentaje: Double? = null // null = no cambiarlo (o el tipo general al crear)
 )
 
 
 @Serializable
 data class VentaRequest(
     val clienteId: Int? = null, // Hacerlo opcional
-    val empleadoId: Int, // Obligatorio
+    val empleadoId: Int? = null, // Informativo: el servidor usa el empleado de la sesión
     val items: List<ItemVentaRequest>,
     val metodoPago: String,
-    val descuento: Double = 0.0
+    val descuento: Double = 0.0,
+    val claveIdempotencia: String? = null // Reintentar con la misma clave no duplica la venta
 )
 
 @Serializable

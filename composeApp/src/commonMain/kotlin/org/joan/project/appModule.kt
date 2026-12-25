@@ -1,6 +1,7 @@
 package org.joan.project
 
 import io.ktor.client.*
+import io.ktor.client.call.*
 import io.ktor.client.plugins.*
 import io.ktor.client.plugins.contentnegotiation.*
 import io.ktor.client.plugins.logging.*
@@ -8,6 +9,7 @@ import io.ktor.client.request.*
 import io.ktor.http.*
 import io.ktor.serialization.kotlinx.json.*
 import kotlinx.serialization.json.Json
+import org.joan.project.db.entidades.ErrorResponse
 import org.joan.project.service.*
 import org.joan.project.util.ServerConfig
 import org.joan.project.viewmodel.*
@@ -29,7 +31,8 @@ val appModule = module {
             }
 
             install(Logging) {
-                level = LogLevel.HEADERS
+                level = LogLevel.INFO
+                sanitizeHeader { it == HttpHeaders.Authorization }
                 logger = object : Logger {
                     override fun log(message: String) {
                         println("HTTP Client: $message")
@@ -41,7 +44,21 @@ val appModule = module {
                 header(HttpHeaders.ContentType, ContentType.Application.Json)
             }
 
+            // El plan gratuito de Render tarda en despertar: hay que dar margen a la primera petición
+            install(HttpTimeout) {
+                connectTimeoutMillis = 10_000
+                requestTimeoutMillis = 75_000
+                socketTimeoutMillis = 75_000
+            }
+
             expectSuccess = true
+            HttpResponseValidator {
+                handleResponseExceptionWithRequest { causa, _ ->
+                    val respuesta = (causa as? ResponseException)?.response ?: return@handleResponseExceptionWithRequest
+                    val mensaje = runCatching { respuesta.body<ErrorResponse>().mensaje }.getOrNull()
+                    throw ApiException(respuesta.status.value, mensaje ?: "Error del servidor (${respuesta.status.value})")
+                }
+            }
         }
     }
 
@@ -66,7 +83,11 @@ val appModule = module {
     single { CategoriaViewModel(get()) }
 
     single { NegocioViewModel(get()) }
-    single { ClienteViewModel() }
+    single { ClienteService(get(), get()) }
+    single { ClienteViewModel(get()) }
+
+    single { CajaService(get(), get()) }
+    single { CajaViewModel(get()) }
 
 
 

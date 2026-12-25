@@ -120,7 +120,7 @@ fun PantallaProductos(
                     IconButton(onClick = { if (token != null) productoViewModel.cargarProductos(token) }) {
                         Icon(Icons.Outlined.Refresh, contentDescription = "Recargar")
                     }
-                    FilledTonalIconButton(onClick = onCrearProductoClick) {
+                    if (authViewModel.esAdmin) FilledTonalIconButton(onClick = onCrearProductoClick) {
                         Icon(Icons.Outlined.Add, contentDescription = "Nuevo")
                     }
                 }
@@ -220,6 +220,7 @@ fun PantallaProductos(
                 items(productosFiltradosOrdenados, key = { it.id }) { producto ->
                     ProductoCard(
                         producto = producto,
+                        editable = authViewModel.esAdmin,
                         onEdit = { onEditarProductoClick(producto) },
                         onDelete = { productoAEliminar = producto },
                         modifier = Modifier
@@ -431,6 +432,7 @@ private fun QuickStockFilters(
 @Composable
 private fun ProductoCard(
     producto: ProductoResponse,
+    editable: Boolean,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
@@ -452,7 +454,7 @@ private fun ProductoCard(
                 )
 
                 var menuExpanded by remember { mutableStateOf(false) }
-                Box {
+                if (editable) Box {
                     IconButton(onClick = { menuExpanded = true }) {
                         Icon(Icons.Outlined.MoreVert, contentDescription = "Opciones")
                     }

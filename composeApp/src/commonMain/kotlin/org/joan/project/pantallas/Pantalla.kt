@@ -15,5 +15,6 @@ sealed class Pantalla {
     object ReporteVentas : Pantalla()
     data class Graficos(val ventas: List<VentaResponse>) : Pantalla()
     object AjustesNegocio : Pantalla()
+    object CierreCaja : Pantalla()
 }
 

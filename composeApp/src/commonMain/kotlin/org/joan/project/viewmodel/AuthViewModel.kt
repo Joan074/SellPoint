@@ -1,8 +1,6 @@
 package org.joan.project.viewmodel
 
 import com.russhwolf.settings.Settings
-import io.ktor.client.call.*
-import io.ktor.client.plugins.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -10,7 +8,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.joan.project.db.entidades.EmpleadoResponse
 import org.joan.project.service.AuthService
-import org.joan.project.db.entidades.ErrorResponse
 
 private const val KEY_TOKEN    = "auth_token"
 private const val KEY_USER_ID  = "auth_user_id"
@@ -30,6 +27,9 @@ class AuthViewModel(
 
     private val _token = MutableStateFlow<String?>(null)
     val token: StateFlow<String?> = _token
+
+    /** Solo decide qué se muestra; quien aplica los permisos es el servidor. */
+    val esAdmin: Boolean get() = _currentUser.value?.rol.equals("ADMIN", ignoreCase = true)
 
     private val scope = CoroutineScope(Dispatchers.Default)
 
@@ -68,9 +68,6 @@ class AuthViewModel(
                 _currentUser.value = response.empleado
                 _loginState.value = LoginState.Success(response.empleado)
                 persistSession(response.token, response.empleado)
-            } catch (e: ClientRequestException) {
-                val body = try { e.response.body<ErrorResponse>() } catch (_: Exception) { null }
-                _loginState.value = LoginState.Error(body?.mensaje ?: "Error desconocido durante el login")
             } catch (e: Exception) {
                 _loginState.value = LoginState.Error(e.message ?: "Error desconocido durante el login")
             }

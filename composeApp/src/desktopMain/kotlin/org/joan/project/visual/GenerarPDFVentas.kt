@@ -110,7 +110,7 @@ actual fun generarPdfVentasProfesional(
         tabla.addCell(cell(venta.fecha.substring(0, 10), Element.ALIGN_CENTER))
         tabla.addCell(cell(venta.empleado.nombre))
         tabla.addCell(cell(venta.metodoPago, Element.ALIGN_CENTER))
-        tabla.addCell(cell("%.2f".format(venta.total), Element.ALIGN_RIGHT))
+        tabla.addCell(cell("%.2f".format(venta.importeNeto), Element.ALIGN_RIGHT))
     }
 
     document.add(tabla)

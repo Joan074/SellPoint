@@ -38,12 +38,12 @@ fun PantallaInicioRoute(
     val valorInventario = remember(productos) { productos.sumOf { it.precio * it.stock } }
     val bajoStock       = remember(productos) { productos.count { it.stock < 10 } }
     val ventasHoy       = remember(ventas) {
-        KpiUtils.ventasDeHoyIso(ventas, fechaIso = { it.fecha }, total = { it.total })
+        KpiUtils.ventasDeHoyIso(ventas, fechaIso = { it.fecha }, total = { it.importeNeto })
     }
 
     // ── Dashboard ─────────────────────────────────────────────────────────────
     val ultimasVentasHoy = remember(ventas) {
-        ventas.sortedByDescending { it.fecha }.take(5)
+        ventas.filterNot { it.anulada }.sortedByDescending { it.fecha }.take(5)
     }
     val productosBajoStock = remember(productos) {
         productos.filter { it.stock < 10 }.sortedBy { it.stock }
@@ -60,6 +60,14 @@ fun PantallaInicioRoute(
         ventasHoy          = ventasHoy,
         currency           = "€",
         ultimasVentasHoy   = ultimasVentasHoy,
-        productosBajoStock = productosBajoStock
+        productosBajoStock = productosBajoStock,
+        esAdmin            = authVM.esAdmin,
+        onCrearProducto    = { onSeleccion(Pantalla.Crear) },
+        onSincronizar      = {
+            token?.let {
+                productoVM.cargarProductos(it)
+                ventaVM.cargarVentasEntreFechas(it, hoy, hoy)
+            }
+        }
     )
 }

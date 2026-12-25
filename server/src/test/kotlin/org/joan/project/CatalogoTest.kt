@@ -1,0 +1,59 @@
+package org.joan.project
+
+import io.ktor.client.call.*
+import io.ktor.http.*
+import org.joan.project.db.entidades.*
+import org.junit.Test
+import kotlin.test.*
+
+class CatalogoTest {
+
+    private fun ProductoResponse.aRequest(codigo: String? = codigoBarras, iva: Double? = null) =
+        ProductoRequest(nombre, precio, stock, categoria.id, proveedor.id, codigo, imagenUrl, iva)
+
+    @Test
+    fun `alta, edicion y baja de producto conservando el IVA`() = conServidor {
+        val p = admin.crearProducto(1.20, stock = 10, iva = 4.0)
+        assertEquals(4.0, p.ivaPorcentaje)
+        assertEquals(21.0, admin.crearProducto(1.0).ivaPorcentaje)
+        val editado = admin.put("/producto/${p.id}", p.copy(nombre = "Otro", precio = 3.5).aRequest())
+        assertEquals(HttpStatusCode.OK, editado.status)
+        editado.body<ProductoResponse>().let {
+            assertEquals("Otro", it.nombre); assertEquals(3.5, it.precio); assertEquals(4.0, it.ivaPorcentaje)
+        }
+        assertEquals(10.0, admin.put("/producto/${p.id}", p.aRequest(iva = 10.0)).body<ProductoResponse>().ivaPorcentaje)
+        assertEquals(HttpStatusCode.OK, admin.delete("/producto/${p.id}").status)
+        assertEquals(HttpStatusCode.NotFound, admin.get("/producto/${p.id}").status)
+    }
+
+    @Test
+    fun `codigo de barras duplicado da 409 y se puede borrar el codigo`() = conServidor {
+        val a = admin.crearProducto(1.0)
+        val b = admin.crearProducto(1.0)
+        assertEquals(HttpStatusCode.OK, admin.put("/producto/${a.id}", a.aRequest("840001")).status)
+        assertEquals(HttpStatusCode.Conflict, admin.put("/producto/${b.id}", b.aRequest("840001")).status)
+        assertEquals(HttpStatusCode.Conflict, admin.post("/producto", b.aRequest("840001")).status)
+        assertNull(admin.put("/producto/${a.id}", a.aRequest(null)).body<ProductoResponse>().codigoBarras)
+        assertEquals(HttpStatusCode.BadRequest, admin.post("/producto", b.copy(precio = -1.0).aRequest()).status)
+    }
+
+    @Test
+    fun `gestion de clientes`() = conServidor {
+        val cajero = nuevoCajero()
+        val creado = cajero.post("/clientes", ClienteRequest(" Ana ", " ")).body<ClienteResponse>()
+        assertEquals("Ana", creado.nombre)
+        assertNull(creado.telefono)
+        val editado = cajero.put("/clientes/${creado.id}", ClienteRequest("Ana", "600111222")).body<ClienteResponse>()
+        assertTrue(editado in cajero.get("/clientes").body<List<ClienteResponse>>())
+        assertEquals(HttpStatusCode.BadRequest, cajero.post("/clientes", ClienteRequest(" ", null)).status)
+        assertEquals(HttpStatusCode.Forbidden, cajero.delete("/clientes/${creado.id}").status)
+
+        val venta = cajero.vender(admin.crearProducto(1.0) to 1, clienteId = creado.id).body<VentaResponse>()
+        assertEquals("Ana", venta.cliente?.nombre)
+        assertEquals(listOf(venta), admin.get("/ventas/cliente/${creado.id}").body<List<VentaResponse>>())
+        assertEquals(HttpStatusCode.Conflict, admin.delete("/clientes/${creado.id}").status)
+        val otro = admin.post("/clientes", ClienteRequest("Luis", null)).body<ClienteResponse>()
+        assertEquals(HttpStatusCode.OK, admin.delete("/clientes/${otro.id}").status)
+        assertEquals(HttpStatusCode.NotFound, admin.get("/clientes/${otro.id}").status)
+    }
+}

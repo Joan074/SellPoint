@@ -44,6 +44,7 @@ fun PantallaCrearProducto(
     var precio by remember { mutableStateOf("") }
     var stock by remember { mutableStateOf("") }
     var codigoBarras by remember { mutableStateOf("") }
+    var iva by remember { mutableStateOf(CalculoVenta.IVA_POR_DEFECTO) }
 
     // Imagen
     var imagenUrl by remember { mutableStateOf<String?>(null) }
@@ -135,7 +136,7 @@ fun PantallaCrearProducto(
                         OutlinedTextField(
                             value = precio,
                             onValueChange = { precio = it },
-                            label = { Text("Precio*") },
+                            label = { Text("Precio con IVA*") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             isError = showError && precio.replace(',', '.').toDoubleOrNull() == null,
                             singleLine = true,
@@ -160,6 +161,8 @@ fun PantallaCrearProducto(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    SelectorIva(iva) { iva = it }
 
                     // --------- Selector Categoría ----------
                     SelectorBuscable(
@@ -278,7 +281,8 @@ fun PantallaCrearProducto(
                     codigoBarras = codigoBarras.ifBlank { null },
                     categoriaId = categoriaSel!!.id,
                     proveedorId = proveedorSel!!.id,
-                    imagenUrl = imagenUrl
+                    imagenUrl = imagenUrl,
+                    ivaPorcentaje = iva
                 )
 
                 creandoProducto = true
@@ -361,6 +365,23 @@ fun PantallaCrearProducto(
 }
 
 /* ======================= Auxiliares ======================= */
+
+@Composable
+internal fun SelectorIva(seleccionado: Double, onSeleccion: (Double) -> Unit) {
+    Column {
+        Text("IVA incluido en el precio", style = MaterialTheme.typography.labelMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Se añade el tipo actual por si el producto tiene uno fuera de la lista
+            (CalculoVenta.TIPOS_IVA + seleccionado).distinct().forEach { tipo ->
+                FilterChip(
+                    selected = tipo == seleccionado,
+                    onClick = { onSeleccion(tipo) },
+                    label = { Text(if (tipo % 1.0 == 0.0) "${tipo.toInt()} %" else "$tipo %") }
+                )
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

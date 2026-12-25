@@ -53,8 +53,47 @@ fun PantallaReporteVentas(
     var rangoInvalido by remember { mutableStateOf(false) }
     var formatoInvalido by remember { mutableStateOf(false) }
 
-    val total = ventas.sumOf { it.total }
-    val promedio = if (ventas.isNotEmpty()) total / ventas.size else 0.0
+    // Las anuladas se listan pero no cuentan; las devoluciones se restan
+    val validas = ventas.filterNot { it.anulada }
+    val total = validas.sumOf { it.importeNeto }
+    val promedio = if (validas.isNotEmpty()) total / validas.size else 0.0
+
+    val scope = rememberCoroutineScope()
+    var ventaAAnular by remember { mutableStateOf<VentaResponse?>(null) }
+    var ventaADevolver by remember { mutableStateOf<VentaResponse?>(null) }
+    var errorAccion by remember { mutableStateOf<String?>(null) }
+
+    ventaAAnular?.let { venta ->
+        AlertDialog(
+            onDismissRequest = { ventaAAnular = null },
+            title = { Text("Anular venta") },
+            text = { Text("Se anulará ${venta.numeroTicket ?: "la venta"} (%.2f €) y se repondrá el stock.".format(venta.total)) },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        ventaAAnular = null
+                        errorAccion = null
+                        authViewModel.token.value?.let { token ->
+                            ventaViewModel.anularVenta(token, venta.id, onSuccess = {}, onError = { errorAccion = it })
+                        }
+                    }
+                ) { Text("Anular venta") }
+            },
+            dismissButton = { OutlinedButton(onClick = { ventaAAnular = null }) { Text("Cancelar") } }
+        )
+    }
+    ventaADevolver?.let { venta ->
+        DevolucionDialog(
+            venta = venta,
+            onCerrar = { ventaADevolver = null },
+            onConfirmar = { request ->
+                ventaViewModel.devolver(authViewModel.token.value.orEmpty(), venta.id, request)
+                ventaADevolver = null
+            },
+            scope = scope
+        )
+    }
 
     fun validarRango(): Boolean = fechaInicio <= fechaFin
 
@@ -94,7 +133,7 @@ fun PantallaReporteVentas(
                 // Exportar PDF al hacer click
                 val ruta = seleccionarRutaPdf()
                 if (ruta != null) {
-                    generarPdfVentasProfesional(ruta, ventas, total, promedio)
+                    generarPdfVentasProfesional(ruta, validas, total, promedio)
                 }
             }) {
                 Icon(Icons.Default.Download, contentDescription = "Exportar")
@@ -165,6 +204,8 @@ fun PantallaReporteVentas(
             )
         }
 
+        errorAccion?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp)) }
+
         Spacer(Modifier.height(16.dp))
 
         when {
@@ -202,11 +243,25 @@ fun PantallaReporteVentas(
                                 Text("Empleado: ${venta.empleado.nombre}")
                                 Text("Método de pago: ${venta.metodoPago}")
                                 Text("Total: %.2f €".format(venta.total), fontWeight = FontWeight.Bold)
+                                venta.numeroTicket?.let { Text("Ticket: $it", style = MaterialTheme.typography.bodySmall) }
+                                if (venta.anulada) {
+                                    Text("ANULADA", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                                } else if (venta.devuelto > 0.0) {
+                                    Text("Devuelto: %.2f €".format(venta.devuelto), color = MaterialTheme.colorScheme.error)
+                                }
                                 Spacer(Modifier.height(6.dp))
                                 Row(
                                     horizontalArrangement = Arrangement.End,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
+                                    if (authViewModel.esAdmin && !venta.anulada) {
+                                        if (venta.items.any { it.cantidadDevuelta < it.cantidad }) {
+                                            TextButton(onClick = { ventaADevolver = venta }) { Text("Devolver") }
+                                        }
+                                        if (venta.devuelto == 0.0) {
+                                            TextButton(onClick = { ventaAAnular = venta }) { Text("Anular") }
+                                        }
+                                    }
                                     TextButton(onClick = {
                                         val archivo = nuevoArchivoTicket()
                                         generarTicketPDF(venta, archivo, negocio)
@@ -232,7 +287,7 @@ fun PantallaReporteVentas(
                 Text("Resumen del período", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(8.dp))
                 Text("Total acumulado: %.2f €".format(total))
-                Text("Cantidad de ventas: ${ventas.size}")
+                Text("Cantidad de ventas: ${validas.size}")
                 Text("Promedio por venta: %.2f €".format(promedio))
 
                 Spacer(Modifier.height(24.dp))

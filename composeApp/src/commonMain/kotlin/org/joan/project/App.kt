@@ -17,9 +17,10 @@ fun App() {
         val authViewModel: AuthViewModel = koinInject()
         val currentUser by authViewModel.currentUser.collectAsState()
         var checkingSession by remember { mutableStateOf(true) }
+        var sesionValida by remember { mutableStateOf(false) }
 
         LaunchedEffect(Unit) {
-            authViewModel.validateSession()
+            sesionValida = authViewModel.validateSession()
             checkingSession = false
         }
 
@@ -29,14 +30,14 @@ fun App() {
                     CircularProgressIndicator()
                 }
             }
-            currentUser != null -> {
+            sesionValida && currentUser != null -> {
                 AppPrincipal(
                     currentUser = currentUser!!,
                     onLogout = { authViewModel.logout() }
                 )
             }
             else -> {
-                PantallaLogin(onLoginSuccess = {})
+                PantallaLogin(onLoginSuccess = { sesionValida = true })
             }
         }
     }

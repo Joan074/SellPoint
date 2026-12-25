@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.lazy.LazyRow
@@ -29,6 +30,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import org.joan.project.db.entidades.CalculoVenta
 import org.joan.project.db.entidades.ClienteResponse
 import org.joan.project.db.entidades.LineaVenta
 import org.joan.project.db.entidades.VentaRequest
@@ -42,12 +44,25 @@ import org.joan.project.visual.generarTicketPDF
 import org.joan.project.visual.nuevoArchivoTicket
 import coil3.compose.SubcomposeAsyncImage
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.datetime.Clock
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.todayIn
 import org.joan.project.db.entidades.VentaResponse
 import org.joan.project.scanner.platformSupportsCameraScanner
 import org.koin.compose.koinInject
+
+/** Cada ticket abierto lleva su propio cliente, descuento y efectivo. */
+private class TicketAbierto {
+    val lineas = mutableStateListOf<LineaVenta>()
+    var descuentoPct by mutableStateOf(0.0)
+    var descuentoEur by mutableStateOf(0.0)
+    var efectivo by mutableStateOf<Double?>(null)
+    var cliente by mutableStateOf<ClienteResponse?>(null)
+
+    /** Último intento de cobro: si se reintenta igual, se reutiliza su clave y no se duplica la venta. */
+    var intento: VentaRequest? = null
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,29 +83,31 @@ fun PantallaCobrar(
 
     // --- Sistema multi-ticket ---
     // Siempre hay al menos un ticket abierto
-    val tickets = remember { mutableStateListOf(mutableStateListOf<LineaVenta>()) }
+    val tickets = remember { mutableStateListOf(TicketAbierto()) }
     var ticketActivo by remember { mutableStateOf(0) }
-    val carrito = tickets[ticketActivo]
+    val ticket = tickets[ticketActivo]
+    val carrito = ticket.lineas
+    val scope = rememberCoroutineScope()
 
     var categoria by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
 
     // descuentos & pagos
-    var descuentoGlobalPct by remember { mutableStateOf(0.0) }   // % 0..100
-    var descuentoGlobalEur by remember { mutableStateOf(0.0) }   // €
+    var descuentoGlobalPct by ticket::descuentoPct   // % 0..100
+    var descuentoGlobalEur by ticket::descuentoEur   // €
     var metodoPago by remember { mutableStateOf("EFECTIVO") }
-    var efectivoEntregado by remember { mutableStateOf<Double?>(null) }
+    var efectivoEntregado by ticket::efectivo
 
     // Cliente
-    var clienteSeleccionado by remember { mutableStateOf<ClienteResponse?>(null) }
+    var clienteSeleccionado by ticket::cliente
     var mostrarSelectorCliente by remember { mutableStateOf(false) }
 
     // UI
     val snackbar = remember { SnackbarHostState() }
     var error by remember { mutableStateOf<String?>(null) }
-    var resumenAbierto by remember { mutableStateOf(false) }
-    var ultimaVenta by remember { mutableStateOf<VentaRequest?>(null) }
-    var ultimoNombreCliente by remember { mutableStateOf<String?>(null) }
+    var procesando by remember { mutableStateOf(false) }  // hay un cobro o una anulación en curso
+    var ventaResumen by remember { mutableStateOf<VentaResponse?>(null) }
+    var cambioResumen by remember { mutableStateOf<Double?>(null) }
     var abrirDialogoDescuento by remember { mutableStateOf(false) }
     var ultimaVentaCompletada by remember { mutableStateOf<VentaResponse?>(null) }
     var mostrarBotonReabrir by remember { mutableStateOf(false) }
@@ -136,14 +153,18 @@ fun PantallaCobrar(
     fun subtotalCarrito() = carrito.sumOf { it.subtotal } // PVP (IVA incluido)
     fun descuentoImporte(base: Double): Double {
         val porPct = base * (descuentoGlobalPct.coerceIn(0.0, 100.0) / 100.0)
-        return (porPct + descuentoGlobalEur).coerceAtMost(base).coerceAtLeast(0.0)
+        val centimos = CalculoVenta.aCentimos((porPct + descuentoGlobalEur).coerceIn(0.0, base.coerceAtLeast(0.0)))
+        return CalculoVenta.aEuros(centimos)
     }
     fun totalConDescuento(): Double {
         val base = subtotalCarrito()
-        return (base - descuentoImporte(base)).coerceAtLeast(0.0)
+        return CalculoVenta.aEuros(CalculoVenta.aCentimos(base) - CalculoVenta.aCentimos(descuentoImporte(base)))
     }
     fun totalAPagar() = totalConDescuento()
-    fun cambio(): Double = (efectivoEntregado ?: 0.0) - totalAPagar()
+
+    /** Null si no se paga en efectivo o no se ha indicado lo entregado (se entiende importe exacto). */
+    fun cambio(): Double? = efectivoEntregado?.takeIf { metodoPago == "EFECTIVO" }
+        ?.let { CalculoVenta.cambio(it, totalAPagar()) }
 
     // --- UI ---
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -162,7 +183,7 @@ fun PantallaCobrar(
             )
         },
         bottomBar = {
-            BarraCobro(
+            key(ticket) { BarraCobro(
                 subtotal = subtotalCarrito(),
                 descuentoPct = descuentoGlobalPct,
                 descuentoEur = descuentoGlobalEur,
@@ -176,9 +197,11 @@ fun PantallaCobrar(
                 onCobrar = {
                     val tk = token ?: return@BarraCobro
                     val emp = currentUser ?: return@BarraCobro
-                    if (carrito.isEmpty()) return@BarraCobro
+                    if (procesando || carrito.isEmpty()) return@BarraCobro
+                    val cobrado = ticket
+                    val cambioCobrado = cambio()
 
-                    val req = VentaRequest(
+                    val datos = VentaRequest(
                         clienteId = clienteSeleccionado?.id,
                         empleadoId = emp.id,
                         metodoPago = metodoPago,
@@ -193,38 +216,36 @@ fun PantallaCobrar(
                             )
                         }
                     )
+                    val req = cobrado.intento?.takeIf { it.copy(claveIdempotencia = null) == datos }
+                        ?: datos.copy(claveIdempotencia = java.util.UUID.randomUUID().toString())
+                    cobrado.intento = req
+                    procesando = true
                     ventaViewModel.crearVenta(
                         tk, req,
-                        onSuccess = { ventaResponse ->
+                        onSuccess = { ventaResponse -> scope.launch {
+                            procesando = false
                             ultimaVentaCompletada = ventaResponse
                             idsReabiertos = emptySet()
                             token?.let { t ->
                                 val hoy = Clock.System.todayIn(TimeZone.currentSystemDefault())
                                 ventaViewModel.cargarVentasEntreFechas(t, hoy, hoy)
+                                productoViewModel.cargarProductos(t) // refresca el stock
                             }
-                            ultimaVenta = req
-                            ultimoNombreCliente = clienteSeleccionado?.nombre
-                            // Cierra el ticket activo; si hay más de uno lo elimina,
-                            // si es el único lo vacía pero lo conserva
-                            if (tickets.size > 1) {
-                                tickets.removeAt(ticketActivo)
-                                ticketActivo = (ticketActivo - 1).coerceAtLeast(0)
-                            } else {
-                                tickets[0].clear()
-                            }
+                            // Cierra el ticket cobrado y deja siempre al menos uno abierto
+                            val idx = tickets.indexOf(cobrado)
+                            tickets.remove(cobrado)
+                            if (tickets.isEmpty()) tickets.add(TicketAbierto())
+                            if (idx in 0..ticketActivo) ticketActivo = (ticketActivo - 1).coerceAtLeast(0)
                             categoria = null
-                            clienteSeleccionado = null
-                            descuentoGlobalPct = 0.0
-                            descuentoGlobalEur = 0.0
-                            efectivoEntregado = null
-                            resumenAbierto = true
-                        },
-                        onError = { error = it }
+                            cambioResumen = cambioCobrado
+                            ventaResumen = ventaResponse
+                        } },
+                        onError = { msg -> scope.launch { procesando = false; error = msg } }
                     )
                 },
-                cobrarHabilitado = carrito.isNotEmpty(),
+                cobrarHabilitado = carrito.isNotEmpty() && !procesando && (cambio() ?: 0.0) >= 0.0,
                 isSmall = isSmall
-            )
+            ) }
         },
         snackbarHost = { SnackbarHost(snackbar) }
     ) { padding ->
@@ -278,7 +299,7 @@ fun PantallaCobrar(
                     if (tickets.size < 5) {
                         FilledTonalIconButton(
                             onClick = {
-                                tickets.add(mutableStateListOf())
+                                tickets.add(TicketAbierto())
                                 ticketActivo = tickets.lastIndex
                             },
                             modifier = Modifier.size(36.dp)
@@ -353,24 +374,26 @@ fun PantallaCobrar(
                                     OutlinedButton(
                                         onClick = {
                                             val tk = token ?: return@OutlinedButton
-                                            val itemsARestaurar = venta.items
-                                            mostrarBotonReabrir = false
-                                            ultimaVentaCompletada = null
+                                            if (procesando) return@OutlinedButton
+                                            procesando = true
+                                            val destino = ticket
+                                            // El carrito solo se recupera si la venta se ha anulado de verdad
                                             ventaViewModel.anularVenta(
                                                 tk, venta.id,
-                                                onSuccess = {},
-                                                onError = { error = it }
+                                                onSuccess = { scope.launch {
+                                                    procesando = false
+                                                    mostrarBotonReabrir = false
+                                                    ultimaVentaCompletada = null
+                                                    venta.items.forEach { item ->
+                                                        val prod = productos.find { it.id == item.productoId } ?: return@forEach
+                                                        destino.lineas += LineaVenta(producto = prod, cantidad = item.cantidad)
+                                                    }
+                                                    destino.descuentoEur = venta.descuento
+                                                    destino.cliente = clientes.find { it.id == venta.cliente?.id }
+                                                    idsReabiertos = venta.items.map { it.productoId }.toSet()
+                                                } },
+                                                onError = { msg -> scope.launch { procesando = false; error = msg } }
                                             )
-                                            itemsARestaurar.forEach { item ->
-                                                val prod = productos.find { it.id == item.productoId } ?: return@forEach
-                                                val idx = carrito.indexOfFirst { it.producto.id == prod.id }
-                                                if (idx >= 0) {
-                                                    carrito[idx] = carrito[idx].copy(cantidad = carrito[idx].cantidad + item.cantidad)
-                                                } else {
-                                                    carrito += LineaVenta(producto = prod, cantidad = item.cantidad)
-                                                }
-                                            }
-                                            idsReabiertos = itemsARestaurar.map { it.productoId }.toSet()
                                         }
                                     ) {
                                         Icon(Icons.Default.Replay, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -443,8 +466,8 @@ fun PantallaCobrar(
                 Spacer(Modifier.height(6.dp))
 
                 // --- VENTAS TOTALES DEL DÍA ---
-                val totalHoy = ventas.sumOf { it.total }
-                val numHoy = ventas.size
+                val totalHoy = ventas.sumOf { it.importeNeto }
+                val numHoy = ventas.count { !it.anulada }
                 Surface(
                     tonalElevation = 3.dp,
                     shape = MaterialTheme.shapes.small,
@@ -625,47 +648,59 @@ fun PantallaCobrar(
         }
 
         // Resumen post-cobro + ticket
-        if (resumenAbierto && ultimaVenta != null) {
+        ventaResumen?.let { venta ->
             AnimatedVisibility(true, enter = fadeIn(), exit = fadeOut()) {
                 AlertDialog(
-                    onDismissRequest = { resumenAbierto = false },
+                    onDismissRequest = { ventaResumen = null },
                     title = { Text("Venta completada") },
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Cliente: ${ultimoNombreCliente ?: "Cliente básico"}")
-                            Text("Método: ${ultimaVenta!!.metodoPago}")
+                            Text("Cliente: ${venta.cliente?.nombre ?: "Cliente básico"}")
+                            Text("Método: ${venta.metodoPago}")
                             Divider()
-                            ultimaVenta!!.items.forEach { item ->
-                                val prod = productos.find { it.id == item.productoId } ?: return@forEach
-                                val pu = item.precioEspecial ?: prod.precio
-                                Text("${prod.nombre}  ·  ${item.cantidad} x ${money(pu)}")
+                            venta.items.forEach { item ->
+                                Text("${item.nombre}  ·  ${item.cantidad} x ${money(item.precioUnitario)}")
                             }
                             Divider()
-                            val totalVenta = ultimaVenta!!.items.sumOf {
-                                it.cantidad * (it.precioEspecial
-                                    ?: (productos.find { p -> p.id == it.productoId }?.precio ?: 0.0))
-                            }
+                            if (venta.descuento > 0.0) Text("Descuento: -${money(venta.descuento)}")
                             Text(
-                                "Total: ${money(totalVenta)}",
+                                "Total: ${money(venta.total)}",
                                 style = MaterialTheme.typography.titleMedium
                             )
+                            cambioResumen?.let {
+                                Text("Cambio: ${money(it)}", style = MaterialTheme.typography.titleMedium)
+                            }
                         }
                     },
                     confirmButton = {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(onClick = {
                                 val archivo = nuevoArchivoTicket()
-                                generarTicketPDF(ultimaVenta!!, productos, archivo, currentUser?.nombre ?: "", negocio, ultimoNombreCliente)
+                                generarTicketPDF(venta, archivo, negocio)
                                 archivo.deleteOnExit()
                                 abrirArchivoConViewer(archivo)
-                                resumenAbierto = false
+                                ventaResumen = null
                             }) { Text("Imprimir ticket") }
-                            TextButton(onClick = { resumenAbierto = false }) { Text("Cerrar") }
+                            TextButton(onClick = { ventaResumen = null }) { Text("Cerrar") }
                         }
                     }
                 )
             }
         }
+    }
+    // Bloquea la pantalla mientras se guarda, para que no se pueda tocar el ticket que se está cobrando
+    if (procesando) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.25f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                ),
+            contentAlignment = Alignment.Center
+        ) { CircularProgressIndicator() }
     }
     } // BoxWithConstraints
 } // PantallaCobrar end
@@ -859,7 +894,7 @@ private fun ProductoCard(
                 if (stock <= 3) {
                     AssistChip(
                         onClick = {},
-                        label = { Text(if (stock == 0) "Sin stock" else "Quedan $stock", style = MaterialTheme.typography.labelSmall) }
+                        label = { Text(if (stock <= 0) "Sin stock" else "Quedan $stock", style = MaterialTheme.typography.labelSmall) }
                     )
                 }
             }
@@ -883,7 +918,7 @@ private fun BarraCobro(
     cobrarHabilitado: Boolean,
     isSmall: Boolean = false
 ) {
-    var efectivoText by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var efectivoText by remember { mutableStateOf(efectivoEntregado?.let { "%.2f".format(it) } ?: "") }
     LaunchedEffect(efectivoEntregado) {
         if (efectivoEntregado == null && efectivoText.isNotEmpty()) efectivoText = ""
     }
@@ -1114,11 +1149,11 @@ private fun DescuentoDialog(
     onAplicar: (Double, Double) -> Unit,
     onQuitarTodo: () -> Unit
 ) {
-    var pctText by remember { mutableStateOf(if (pctInicial == 0.0) "" else "%.0f".format(pctInicial)) }
+    var pctText by remember { mutableStateOf(if (pctInicial == 0.0) "" else pctInicial.toString().removeSuffix(".0")) }
     var eurText by remember { mutableStateOf(if (eurInicial == 0.0) "" else "%.2f".format(eurInicial)) }
 
-    val pct = pctText.toDoubleOrNull()?.coerceIn(0.0, 100.0) ?: 0.0
-    val eur = eurText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+    val pct = pctText.replace(',', '.').toDoubleOrNull()?.coerceIn(0.0, 100.0) ?: 0.0
+    val eur = eurText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
     val descuento = (subtotal * (pct / 100.0) + eur).coerceAtMost(subtotal)
 
     AlertDialog(

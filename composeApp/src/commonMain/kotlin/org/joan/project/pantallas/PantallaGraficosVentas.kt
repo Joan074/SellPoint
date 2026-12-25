@@ -36,14 +36,16 @@ fun PantallaGraficosVentas(
     ventas: List<VentaResponse>,
     onVolverClick: () -> Unit
 ) {
+    @Suppress("NAME_SHADOWING")
+    val ventas = ventas.filterNot { it.anulada }
     val ventasPorFecha = ventas
         .groupBy { it.fecha.take(10) }
-        .mapValues { it.value.sumOf { v -> v.total } }
+        .mapValues { it.value.sumOf { v -> v.importeNeto } }
         .toSortedMap()
 
     val ventasPorMetodo = ventas
         .groupBy { it.metodoPago }
-        .mapValues { it.value.sumOf { v -> v.total } }
+        .mapValues { it.value.sumOf { v -> v.importeNeto } }
 
     Column(
         modifier = Modifier
@@ -121,7 +123,7 @@ fun GraficoVentasPorHora(ventas: List<VentaResponse>) {
     for (venta in ventas) {
         try {
             val hora = LocalDateTime.parse(venta.fecha.take(19)).hour
-            ventasPorHora[hora] = (ventasPorHora[hora] ?: 0.0) + venta.total
+            ventasPorHora[hora] = (ventasPorHora[hora] ?: 0.0) + venta.importeNeto
         } catch (_: Exception) {}
     }
     val maxVal = (ventasPorHora.values.maxOrNull() ?: 1.0).toFloat().coerceAtLeast(1f)

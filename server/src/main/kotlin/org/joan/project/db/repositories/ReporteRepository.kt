@@ -1,103 +1,65 @@
 package org.joan.project.db.repositories
 
-import org.joan.project.db.DatabaseFactory.dbQuery
 import org.jetbrains.exposed.sql.*
-import org.joan.project.db.DetalleVenta
-import org.joan.project.db.Productos
-import org.joan.project.db.Ventas
+import org.joan.project.db.*
+import org.joan.project.db.DatabaseFactory.dbQuery
 import org.joan.project.db.entidades.*
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
 
-class ReporteRepository {
-    private val dateFormatter = DateTimeFormatter.ISO_LOCAL_DATE_TIME
+/** Las ventas anuladas no cuentan y las devoluciones se restan de la venta a la que pertenecen. */
+class ReporteRepository(private val ventaRepository: VentaRepository) {
 
-    suspend fun generarReporteDiario(fecha: LocalDate): ReporteDiarioResponse = generarReportePorRango(
-        fechaInicio = fecha,
-        fechaFin = fecha
-    )
+    suspend fun generarReporteDiario(fecha: LocalDate): ReporteDiarioResponse =
+        generarReportePorRango(fecha, fecha)
 
-    suspend fun generarReportePorRango(fechaInicio: LocalDate, fechaFin: LocalDate): ReporteDiarioResponse = dbQuery {
-        val inicioDia = fechaInicio.atStartOfDay()
-        val finDia = fechaFin.plusDays(1).atStartOfDay()
+    suspend fun generarReporteHoy(): ReporteDiarioResponse = generarReporteDiario(LocalDate.now())
 
-        val ventas = Ventas
-            .select { Ventas.fecha.between(inicioDia, finDia) }
-            .map { row ->
-                VentaSimpleResponse(
-                    id = row[Ventas.id].value,
-                    total = row[Ventas.total].toDouble(),
-                    fecha = row[Ventas.fecha].toString(),
-                    metodoPago = row[Ventas.metodoPago]
+    suspend fun generarReportePorRango(fechaInicio: LocalDate, fechaFin: LocalDate): ReporteDiarioResponse {
+        val ventas = ventaRepository.obtenerVentasPorFecha(
+            desde = fechaInicio.atStartOfDay(),
+            hasta = fechaFin.plusDays(1).atStartOfDay().minusNanos(1000),
+            estado = ESTADO_COMPLETADA
+        )
+
+        val masVendidos = ventas.flatMap { it.items }
+            .groupBy { it.productoId }
+            .map { (id, items) ->
+                ProductoVendidoResponse(
+                    productoId = id,
+                    nombre = items.first().nombre,
+                    cantidadVendida = items.sumOf { it.cantidad - it.cantidadDevuelta },
+                    totalVendido = sumar(items.map { it.precioUnitario * (it.cantidad - it.cantidadDevuelta) })
                 )
             }
+            .filter { it.cantidadVendida > 0 }
+            .sortedByDescending { it.cantidadVendida }
+            .take(5)
 
-        val productosMasVendidos = productosMasVendidos(5, fechaInicio, fechaFin)
-
-        val metodoPagos = ventas
-            .groupBy { it.metodoPago }
-            .mapValues { (_, grupo) -> grupo.sumOf { it.total } }
-
-        ReporteDiarioResponse(
+        return ReporteDiarioResponse(
             fecha = fechaInicio.toString(),
-            totalVentas = ventas.sumOf { it.total },
+            totalVentas = sumar(ventas.map { it.importeNeto }),
             cantidadVentas = ventas.size,
-            ventas = ventas,
-            productosMasVendidos = productosMasVendidos,
-            metodoPagos = metodoPagos
+            ventas = ventas.map { VentaSimpleResponse(it.id, it.importeNeto, it.fecha, it.metodoPago) },
+            productosMasVendidos = masVendidos,
+            metodoPagos = ventas.groupBy { it.metodoPago }
+                .mapValues { (_, grupo) -> sumar(grupo.map { it.importeNeto }) }
         )
     }
 
-    suspend fun productosMasVendidos(
-        limite: Int = 5,
-        fechaInicio: LocalDate? = null,
-        fechaFin: LocalDate? = null
-    ): List<ProductoVendidoResponse> = dbQuery {
-        val baseQuery = DetalleVenta
-            .innerJoin(Productos, { DetalleVenta.productoId }, { Productos.id })
-            .innerJoin(Ventas, { DetalleVenta.ventaId }, { Ventas.id })
-            .slice(
-                Productos.id,
-                Productos.nombre,
-                DetalleVenta.cantidad.sum(),
-                DetalleVenta.subtotal.sum()
-            )
-
-        val filteredQuery = if (fechaInicio != null && fechaFin != null) {
-            baseQuery.select {
-                Ventas.fecha.between(
-                    fechaInicio.atStartOfDay(),
-                    fechaFin.plusDays(1).atStartOfDay()
-                )
-            }
-        } else {
-            baseQuery.selectAll()
-        }
-
-        filteredQuery
-            .groupBy(Productos.id, Productos.nombre)
-            .orderBy(DetalleVenta.cantidad.sum(), SortOrder.DESC)
-            .limit(limite)
-            .map { row ->
-                ProductoVendidoResponse(
-                    productoId = row[Productos.id].value,
-                    nombre = row[Productos.nombre],
-                    cantidadVendida = row[DetalleVenta.cantidad.sum()]?.toInt() ?: 0,
-                    totalVendido = row[DetalleVenta.subtotal.sum()]?.toDouble() ?: 0.0
-                )
-            }
-    }
-
-    suspend fun generarReporteHoy(): ReporteDiarioResponse {
-        val hoy = LocalDate.now()
-        return generarReporteDiario(hoy)
-    }
-
     suspend fun obtenerTotalesPorMetodoPago(): Map<String, Double> = dbQuery {
-        Ventas
+        val sumaVentas = Ventas.total.sum()
+        val cobrado = Ventas.slice(Ventas.metodoPago, sumaVentas)
+            .select { Ventas.estado neq ESTADO_ANULADA }
+            .groupBy(Ventas.metodoPago)
+            .associate { it[Ventas.metodoPago] to (it[sumaVentas]?.aCentimos() ?: 0L) }
+        val sumaDevoluciones = Devoluciones.total.sum()
+        val devuelto = Devoluciones.slice(Devoluciones.metodoPago, sumaDevoluciones)
             .selectAll()
-            .groupBy { it[Ventas.metodoPago] }
-            .mapValues { (_, rows) -> rows.sumOf { it[Ventas.total].toDouble() } }
+            .groupBy(Devoluciones.metodoPago)
+            .associate { it[Devoluciones.metodoPago] to (it[sumaDevoluciones]?.aCentimos() ?: 0L) }
+        cobrado.mapValues { (metodo, importe) -> CalculoVenta.aEuros(importe - (devuelto[metodo] ?: 0L)) }
     }
 
+    private fun sumar(importes: List<Double>): Double =
+        CalculoVenta.aEuros(importes.sumOf { CalculoVenta.aCentimos(it) })
 }

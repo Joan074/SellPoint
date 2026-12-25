@@ -39,6 +39,7 @@ fun PantallaEditarProducto(
     var precio by remember { mutableStateOf(producto.precio.toString()) }
     var stock by remember { mutableStateOf(producto.stock.toString()) }
     var codigoBarras by remember { mutableStateOf(producto.codigoBarras ?: "") }
+    var iva by remember { mutableStateOf(producto.ivaPorcentaje) }
     var categoriaId by remember { mutableStateOf(producto.categoria.id.toString()) }
     var proveedorId by remember { mutableStateOf(producto.proveedor.id.toString()) }
 
@@ -107,7 +108,7 @@ fun PantallaEditarProducto(
                     OutlinedTextField(
                         value = precio,
                         onValueChange = { precio = it },
-                        label = { Text("Precio*") },
+                        label = { Text("Precio con IVA*") },
                         keyboardOptions = KeyboardOptions.Default.copy(keyboardType = KeyboardType.Number),
                         isError = showError && precio.replace(',', '.').toDoubleOrNull() == null,
                         singleLine = true
@@ -128,6 +129,8 @@ fun PantallaEditarProducto(
                         label = { Text("Código de Barras (opcional)") },
                         singleLine = true
                     )
+
+                    SelectorIva(iva) { iva = it }
 
                     OutlinedTextField(
                         value = categoriaId,
@@ -221,7 +224,8 @@ fun PantallaEditarProducto(
                         codigoBarras = if (codigoBarras.isBlank()) null else codigoBarras,
                         categoriaId = categoriaId.toInt(),
                         proveedorId = proveedorId.toInt(),
-                        imagenUrl = imagenUrl
+                        imagenUrl = imagenUrl,
+                        ivaPorcentaje = iva
                     )
                     viewModel.actualizarProducto(producto.id, req, token, {
                         onProductoActualizado()

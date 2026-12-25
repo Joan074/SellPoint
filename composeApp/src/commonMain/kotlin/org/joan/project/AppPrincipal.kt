@@ -122,6 +122,8 @@ fun AppPrincipal(
                         onVolverClick = { pantalla = Pantalla.Inicio }
                     )
 
+                    Pantalla.CierreCaja -> PantallaCierreCaja(onVolverClick = { pantalla = Pantalla.Inicio })
+
                     Pantalla.Clientes -> PantallaClientes(
                         authViewModel   = authViewModel,
                         clienteViewModel = clienteViewModel,
