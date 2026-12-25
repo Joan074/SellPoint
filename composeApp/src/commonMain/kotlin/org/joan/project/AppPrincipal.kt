@@ -135,12 +135,7 @@ fun AppPrincipal(
                         onVolverClick   = { pantalla = Pantalla.Inicio }
                     )
                     Pantalla.ReporteVentas -> PantallaReporteVentas(
-                        onVolverClick = { pantalla = Pantalla.Inicio },
-                        onGraficosClick = { ventas -> pantalla = Pantalla.Graficos(ventas) }
-                    )
-                    is Pantalla.Graficos -> PantallaGraficosVentas(
-                        ventas = actual.ventas,
-                        onVolverClick = { pantalla = Pantalla.ReporteVentas }
+                        onVolverClick = { pantalla = Pantalla.Inicio }
                     )
                 }
             }

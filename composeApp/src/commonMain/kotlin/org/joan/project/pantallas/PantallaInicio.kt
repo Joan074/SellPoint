@@ -127,7 +127,7 @@ fun PantallaInicio(
                         MenuItem("Productos",   "Gestión y catálogo",    Icons.Default.Inventory,     Pantalla.Listado,       Color(0xFF1565C0)),
                         MenuItem("Proveedores", "Compras y contactos",   Icons.Default.LocalShipping, Pantalla.Proveedores,   Color(0xFFE65100)).takeIf { esAdmin },
                         MenuItem("Clientes",    "Fichas y fidelización", Icons.Default.Person,        Pantalla.Clientes,      Color(0xFF4527A0)),
-                        MenuItem("Reportes",    "Ventas y stock",        Icons.Default.BarChart,      Pantalla.ReporteVentas, Color(0xFF2E7D32)),
+                        MenuItem("Reportes",    "Estadísticas y ventas", Icons.Default.BarChart,      Pantalla.ReporteVentas, Color(0xFF2E7D32)),
                         MenuItem("Cierre de caja", "Cuadrar el efectivo", Icons.Default.Payments,     Pantalla.CierreCaja,    Color(0xFF6D4C41)),
                         MenuItem("Empleados",   "Cajeros y contraseñas", Icons.Default.Badge,         Pantalla.Empleados,     Color(0xFFAD1457)).takeIf { esAdmin },
                     )

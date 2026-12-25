@@ -6,12 +6,15 @@ import androidx.compose.ui.test.*
 import com.russhwolf.settings.PreferencesSettings
 import com.russhwolf.settings.Settings
 import com.sun.net.httpserver.HttpServer
+import kotlinx.datetime.*
 import org.joan.project.pantallas.*
 import org.joan.project.pantallas.Pantalla
+import org.joan.project.pantallas.reportes.*
 import org.joan.project.scanner.LectorCodigos
 import org.joan.project.util.ServerConfig
 import org.joan.project.viewmodel.*
 import org.joan.project.visual.SellPointTheme
+import org.joan.project.visual.generarPdfReporte
 import org.koin.core.context.startKoin
 import org.koin.dsl.module
 import java.net.InetSocketAddress
@@ -179,14 +182,78 @@ class PantallasTest {
 
     @Test
     fun `el reporte ofrece anular al administrador y lo descuenta`() =
-        pantalla({ PantallaReporteVentas(onVolverClick = {}, onGraficosClick = {}) }) {
-            esperar(hasText("Anular"))
+        pantalla({ PantallaReporteVentas(onVolverClick = {}) }) {
+            esperar(hasText("Has vendido"))
+            pulsar(onNodeWithText("Mes"))
+            esperar(hasText("Has vendido"))
+            pulsar(onAllNodes(hasText("Ventas") and hasClickAction()).onFirst())
+            esperar(hasContentDescription("Ver detalle"))
+            pulsar(onAllNodesWithContentDescription("Ver detalle").onFirst())
             val antes = ventas.ventas.value.count { it.anulada }
             pulsar(onAllNodesWithText("Anular").onFirst())
             pulsar(onAllNodesWithText("Anular venta").onLast())
             esperar(hasText("ANULADA"))
             assertEquals(antes + 1, ventas.ventas.value.count { it.anulada })
         }
+
+    @Test
+    fun `el reporte se abre en todas sus pestanias y periodos`() = pantalla({ PantallaReporteVentas(onVolverClick = {}) }) {
+        val contenido = mapOf(
+            "Productos" to "Productos más vendidos", "Horarios" to "Por horas", "Personas" to "Mejores clientes", "Resumen" to "Has vendido"
+        )
+        esperar(hasText("Has vendido"))
+        // El año primero: hoy puede no haber ventas de demostración a primera hora
+        for (periodo in listOf("Año", "Mes", "Semana", "Día")) {
+            pulsar(onNodeWithText(periodo))
+            esperar(hasText("Has vendido"))
+            for ((pestana, titulo) in contenido) {
+                pulsar(onAllNodes(hasText(pestana) and hasClickAction()).onFirst())
+                esperar(hasText(titulo))
+            }
+        }
+        pulsar(onNodeWithText("Ver tabla"))
+        esperar(hasText("Cuándo"))
+        pulsar(onNodeWithContentDescription("Periodo anterior"))
+        esperar(hasText("Ayer"))
+        pulsar(onNodeWithText("Elegir fechas"))
+        esperar(hasText("Ver estas fechas"))
+    }
+
+    @Test
+    fun `el reporte avisa si no puede cargar y deja reintentar`() {
+        var averiado = true
+        conServidorFalso({ ruta ->
+            when {
+                ruta == "/auth/login" -> loginDeAna
+                averiado && ruta == "/ventas" -> 500 to """{"codigo":500,"mensaje":"Error interno del servidor"}"""
+                else -> 200 to "[]"
+            }
+        }) {
+            pantalla({ PantallaReporteVentas(onVolverClick = {}) }) {
+                esperar(hasText("No se han podido cargar las ventas", substring = true))
+                averiado = false
+                pulsar(onNodeWithText("Reintentar"))
+                esperar(hasText("No hay ventas en estas fechas"))
+                onNodeWithText("Guardar PDF").assertIsNotEnabled()
+            }
+        }
+    }
+
+    @Test
+    fun `el reporte se guarda en PDF con y sin ventas`() {
+        val ahora = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
+        val mes = Periodo.de(TipoPeriodo.MES, ahora.date, ahora)
+        for (lista in listOf(VENTAS_DEMO, emptyList())) {
+            val archivo = java.io.File.createTempFile("reporte", ".pdf")
+            try {
+                val e = Estadisticas(lista)
+                generarPdfReporte(archivo.path, "Tienda", Informe(mes, e, e, PRODUCTOS_DEMO), lista)
+                assertEquals("%PDF", archivo.readBytes().decodeToString(0, 4))
+            } finally {
+                archivo.delete()
+            }
+        }
+    }
 
     @Test
     fun `todas las pantallas se abren`() {

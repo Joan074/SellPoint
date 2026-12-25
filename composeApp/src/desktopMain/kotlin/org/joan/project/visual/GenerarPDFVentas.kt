@@ -1,24 +1,26 @@
 package org.joan.project.visual
 
 import com.lowagie.text.Document
+import com.lowagie.text.Element
 import com.lowagie.text.Font
+import com.lowagie.text.PageSize
 import com.lowagie.text.Paragraph
 import com.lowagie.text.Phrase
-import com.lowagie.text.Chunk
-import com.lowagie.text.Element
+import com.lowagie.text.Rectangle
+import com.lowagie.text.pdf.ColumnText
 import com.lowagie.text.pdf.PdfPCell
 import com.lowagie.text.pdf.PdfPTable
-import com.lowagie.text.pdf.PdfWriter
 import com.lowagie.text.pdf.PdfPageEventHelper
-import com.lowagie.text.pdf.ColumnText
+import com.lowagie.text.pdf.PdfWriter
 import org.joan.project.db.entidades.VentaResponse
+import org.joan.project.pantallas.cobrar.money
+import org.joan.project.pantallas.reportes.*
 import java.awt.Color
 import java.io.FileOutputStream
 import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
-import kotlinx.datetime.Clock
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
+
+actual val pdfDisponible: Boolean = true
 
 actual fun seleccionarRutaPdf(): String? {
     val chooser = JFileChooser()
@@ -32,90 +34,136 @@ actual fun seleccionarRutaPdf(): String? {
     } else null
 }
 
-actual fun generarPdfVentasProfesional(
-    rutaArchivo: String,
-    ventas: List<VentaResponse>,
-    total: Double,
-    promedio: Double
-) {
-    val document = Document(com.lowagie.text.PageSize.A4, 36f, 36f, 54f, 54f)
-    val writer = PdfWriter.getInstance(document, FileOutputStream(rutaArchivo))
+private val VERDE = Color(0, 137, 123)
+private val GRIS = Color(90, 96, 104)
+private val LINEA = Color(222, 226, 230)
+private val NORMAL = Font(Font.HELVETICA, 10f, Font.NORMAL, Color.BLACK)
+private val NEGRITA = Font(Font.HELVETICA, 10f, Font.BOLD, Color.BLACK)
+private val SUAVE = Font(Font.HELVETICA, 9f, Font.NORMAL, GRIS)
 
-    val headerFooterFont = Font(Font.HELVETICA, 9f, Font.ITALIC, Color.GRAY)
-    val _dt = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
-    val fechaGeneracion = "%04d-%02d-%02d %02d:%02d:%02d".format(
-        _dt.year, _dt.monthNumber, _dt.dayOfMonth, _dt.hour, _dt.minute, _dt.second
-    )
-
-    writer.pageEvent = object : PdfPageEventHelper() {
-        override fun onEndPage(writer: PdfWriter?, document: Document?) {
-            val cb = writer?.directContent
-            val pagina = "Página ${writer?.pageNumber}"
-            val rect = document?.pageSize
-
-            ColumnText.showTextAligned(
-                cb, Element.ALIGN_CENTER,
-                Phrase(pagina, headerFooterFont),
-                rect!!.width / 2, rect.bottom + 30, 0f
-            )
-            ColumnText.showTextAligned(
-                cb, Element.ALIGN_RIGHT,
-                Phrase("Generado: $fechaGeneracion", headerFooterFont),
-                rect.right - 36, rect.bottom + 30, 0f
+/** El mismo reporte que se ve en pantalla, listo para imprimir: resumen, clasificaciones y la lista de ventas. */
+internal actual fun generarPdfReporte(rutaArchivo: String, negocio: String, informe: Informe, ventas: List<VentaResponse>) {
+    val e = informe.actual
+    val periodo = informe.periodo
+    FileOutputStream(rutaArchivo).use { salida ->
+        val documento = Document(PageSize.A4, 40f, 40f, 40f, 50f)
+        PdfWriter.getInstance(documento, salida).pageEvent = object : PdfPageEventHelper() {
+            override fun onEndPage(writer: PdfWriter, document: Document) = ColumnText.showTextAligned(
+                writer.directContent, Element.ALIGN_CENTER, Phrase("$negocio. Página ${writer.pageNumber}", SUAVE),
+                document.pageSize.width / 2, 28f, 0f
             )
         }
+        documento.open()
+
+        documento.add(Paragraph(negocio, SUAVE))
+        documento.add(Paragraph("Reporte de ventas: ${periodo.titulo}", Font(Font.HELVETICA, 20f, Font.BOLD, Color.BLACK)))
+        documento.add(Paragraph(periodo.fechas.replaceFirstChar { it.uppercase() }, SUAVE))
+        documento.add(Paragraph(money(e.total), Font(Font.HELVETICA, 34f, Font.BOLD, Color.BLACK)).apply { spacingBefore = 14f; leading = 38f })
+        val cambio = informe.cambio { it.total }
+        documento.add(Paragraph(
+            when {
+                cambio == null -> "No hay ventas anteriores con las que comparar."
+                cambio == 0 -> "Igual que ${periodo.comparadoCon}."
+                else -> "${textoCambio(cambio)} ${if (cambio > 0) "más" else "menos"} que ${periodo.comparadoCon} (${money(informe.previas!!.total)})."
+            }, NORMAL
+        ))
+
+        documento.seccion("En resumen")
+        documento.add(tabla(
+            listOf("Ventas", "Gasto medio", "Artículos", "Media por día"),
+            listOf(listOf("${e.numVentas}", money(e.ticketMedio), "${e.unidades}", money(e.mediaPorDia))),
+            floatArrayOf(1f, 1f, 1f, 1f)
+        ))
+        documento.seccion("Lo más destacado")
+        documento.add(tabla(null, destacados(informe).map { listOf(it.titulo, it.valor, it.detalle) }, floatArrayOf(1.3f, 1.6f, 1.3f)))
+
+        documento.seccion("Cómo han ido las ventas")
+        documento.add(barras(informe.tramos.map { Barra(it.largo, it.total, money(it.total), "${it.ventas}") }, "Ventas"))
+        documento.seccion("Formas de pago")
+        documento.add(barras(e.formasDePago.map { Barra(nombrePago(it.nombre), it.total, money(it.total), "${it.ventas}") }, "Ventas"))
+        documento.seccion("Productos que más ingresan")
+        documento.add(barras(e.productos.take(20).map { Barra(it.nombre, it.total, money(it.total), "${it.unidades}") }, "Unidades"))
+        documento.seccion("Ventas por categoría")
+        documento.add(barras(e.categorias.map { Barra(it.nombre, it.total, money(it.total), "${it.unidades}") }, "Unidades"))
+        documento.seccion("Ventas por empleado")
+        documento.add(barras(e.empleados.map { Barra(it.nombre, it.total, money(it.total), "${it.ventas}") }, "Ventas"))
+
+        documento.seccion("IVA de lo vendido (orientativo)")
+        documento.add(tabla(
+            listOf("Tipo", "Sin IVA", "IVA"),
+            e.iva.map { listOf("${numero(it.porcentaje, if (it.porcentaje % 1.0 == 0.0) 0 else 1)} %", money(it.base), money(it.cuota)) } +
+                listOf(listOf("Total", money(e.iva.sumOf { it.base }), money(e.iva.sumOf { it.cuota }))),
+            floatArrayOf(1f, 1f, 1f)
+        ))
+        if (e.sinDesgloseIva > 0) documento.add(Paragraph("Además hay ${money(e.sinDesgloseIva)} de ventas antiguas que no guardaron su tipo de IVA.", SUAVE))
+        documento.seccion("Descuentos, devoluciones y anulaciones")
+        documento.add(tabla(
+            listOf("", "Ventas", "Importe"),
+            listOf(
+                listOf("Descuentos", "${e.numDescuentos}", money(e.descuentos)),
+                listOf("Devoluciones", "${e.numDevoluciones}", money(e.devuelto)),
+                listOf("Ventas anuladas", "${e.numAnuladas}", money(e.anulado))
+            ),
+            floatArrayOf(2f, 1f, 1f)
+        ))
+
+        documento.seccion("Lista de ventas")
+        documento.add(tabla(
+            listOf("Fecha", "Ticket", "Empleado", "Pago", "Total"),
+            ventas.filterNot { it.anulada }.sortedBy { it.fecha }.map {
+                val hora = "${it.momento.hour}:${"${it.momento.minute}".padStart(2, '0')}"
+                listOf("${it.momento.date.corta()}, $hora", it.numeroTicket.orEmpty(), it.empleado.nombre, nombrePago(it.metodoPago), money(it.importeNeto))
+            },
+            floatArrayOf(1.3f, 1.7f, 1.4f, 1f, 1f), textos = 4
+        ))
+        documento.close()
     }
+}
 
-    document.open()
+private fun Document.seccion(titulo: String) =
+    add(Paragraph(titulo, Font(Font.HELVETICA, 13f, Font.BOLD, Color.BLACK)).apply { spacingBefore = 18f; spacingAfter = 6f })
 
-    val tituloFont    = Font(Font.HELVETICA, 22f, Font.BOLD, Color(33, 150, 243))
-    val textoNormal   = Font(Font.HELVETICA, 11f, Font.NORMAL, Color.BLACK)
-    val negrita       = Font(Font.HELVETICA, 11f, Font.BOLD, Color.BLACK)
-    val grisClaro     = Color(240, 240, 240)
+private fun celda(texto: String, fuente: Font, alineacion: Int) = PdfPCell(Phrase(texto, fuente)).apply {
+    border = Rectangle.BOTTOM
+    borderColor = LINEA
+    horizontalAlignment = alineacion
+    verticalAlignment = Element.ALIGN_MIDDLE
+    setPadding(5f)
+}
 
-    document.add(Paragraph("Reporte de Ventas\n\n", tituloFont).apply { alignment = Element.ALIGN_CENTER })
-    document.add(Paragraph("Fecha de generación: $fechaGeneracion\n\n", textoNormal).apply { alignment = Element.ALIGN_CENTER })
-    document.add(Paragraph().apply {
-        add(Chunk("Total acumulado: ", negrita)); add(Chunk("%.2f €\n".format(total), textoNormal))
-        add(Chunk("Cantidad de ventas: ", negrita)); add(Chunk("${ventas.size}\n", textoNormal))
-        add(Chunk("Promedio por venta: ", negrita)); add(Chunk("%.2f €\n\n".format(promedio), textoNormal))
-    })
-
-    val tabla = PdfPTable(4).apply {
-        widthPercentage = 100f
-        setWidths(floatArrayOf(2f, 4f, 3f, 2f))
+/** Las primeras [textos] columnas van a la izquierda y las demás, que son cifras, a la derecha. */
+private fun tabla(cabecera: List<String>?, filas: List<List<String>>, anchos: FloatArray, textos: Int = 1) = PdfPTable(anchos.size).apply {
+    widthPercentage = 100f
+    setWidths(anchos)
+    fun lado(i: Int) = if (i < textos || cabecera == null) Element.ALIGN_LEFT else Element.ALIGN_RIGHT
+    cabecera?.let {
         headerRows = 1
+        it.forEachIndexed { i, texto -> addCell(celda(texto, NEGRITA, lado(i))) }
     }
+    filas.forEach { fila -> fila.forEachIndexed { i, texto -> addCell(celda(texto, NORMAL, lado(i))) } }
+}
 
-    val headerFont    = Font(Font.HELVETICA, 12f, Font.BOLD, Color.WHITE)
-    val headerBgColor = Color(33, 150, 243)
-
-    listOf("Fecha", "Empleado", "Método de pago", "Total (€)").forEach { texto ->
-        tabla.addCell(PdfPCell(Phrase(texto, headerFont)).apply {
-            backgroundColor = headerBgColor
-            horizontalAlignment = Element.ALIGN_CENTER
-            verticalAlignment = Element.ALIGN_MIDDLE
-            setPadding(8f); borderWidth = 0.5f; borderColor = Color.GRAY
-        })
+/** Nombre, barra proporcional, cantidad e importe. */
+private fun barras(filas: List<Barra>, cantidad: String) = PdfPTable(4).apply {
+    widthPercentage = 100f
+    setWidths(floatArrayOf(2.4f, 2.6f, 0.9f, 1.1f))
+    headerRows = 1
+    addCell(celda("", NEGRITA, Element.ALIGN_LEFT))
+    addCell(celda("", NEGRITA, Element.ALIGN_LEFT))
+    addCell(celda(cantidad, NEGRITA, Element.ALIGN_RIGHT))
+    addCell(celda("Total", NEGRITA, Element.ALIGN_RIGHT))
+    val maximo = filas.maxOfOrNull { it.valor } ?: 0.0
+    filas.forEach { f ->
+        addCell(celda(f.nombre, NORMAL, Element.ALIGN_LEFT))
+        val parte = if (maximo <= 0) 0f else (f.valor / maximo).toFloat().coerceIn(0f, 1f)
+        val barra = PdfPTable(2).apply {
+            widthPercentage = 100f
+            setWidths(floatArrayOf(maxOf(parte, 0.001f), maxOf(1f - parte, 0.001f)))
+            addCell(PdfPCell().apply { border = Rectangle.NO_BORDER; fixedHeight = 7f; if (parte > 0f) backgroundColor = VERDE })
+            addCell(PdfPCell().apply { border = Rectangle.NO_BORDER; fixedHeight = 7f })
+        }
+        addCell(PdfPCell(barra).apply { border = Rectangle.BOTTOM; borderColor = LINEA; setPadding(6f); verticalAlignment = Element.ALIGN_MIDDLE })
+        addCell(celda(f.detalle, NORMAL, Element.ALIGN_RIGHT))
+        addCell(celda(f.texto, NORMAL, Element.ALIGN_RIGHT))
     }
-
-    ventas.forEachIndexed { index, venta ->
-        val bgColor = if (index % 2 == 0) grisClaro else Color.WHITE
-        fun cell(texto: String, align: Int = Element.ALIGN_LEFT) =
-            PdfPCell(Phrase(texto, textoNormal)).apply {
-                backgroundColor = bgColor
-                horizontalAlignment = align; verticalAlignment = Element.ALIGN_MIDDLE
-                setPadding(6f); borderWidth = 0.25f; borderColor = Color.LIGHT_GRAY
-            }
-        tabla.addCell(cell(venta.fecha.substring(0, 10), Element.ALIGN_CENTER))
-        tabla.addCell(cell(venta.empleado.nombre))
-        tabla.addCell(cell(venta.metodoPago, Element.ALIGN_CENTER))
-        tabla.addCell(cell("%.2f".format(venta.importeNeto), Element.ALIGN_RIGHT))
-    }
-
-    document.add(tabla)
-    document.add(Paragraph("\n\nReporte generado automáticamente por SellPointTPV", textoNormal).apply {
-        alignment = Element.ALIGN_CENTER; spacingBefore = 30f
-    })
-    document.close()
 }
