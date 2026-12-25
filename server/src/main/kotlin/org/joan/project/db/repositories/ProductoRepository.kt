@@ -68,7 +68,10 @@ class ProductoRepository {
         val updatedRows = Productos.update({ Productos.id eq id }) {
             it[nombre] = productoRequest.nombre
             it[precio] = productoRequest.precio.toBigDecimal()
-            it[stock] = productoRequest.stock
+            // Sumar la diferencia conserva las ventas hechas mientras el formulario estaba abierto
+            val visto = productoRequest.stockAnterior
+            if (visto == null) it[stock] = productoRequest.stock
+            else it.update(stock, SqlExpressionBuilder.run { stock + (productoRequest.stock - visto) })
             it[categoriaId] = productoRequest.categoriaId
             it[proveedorId] = productoRequest.proveedorId
             it[codigoBarras] = codigo

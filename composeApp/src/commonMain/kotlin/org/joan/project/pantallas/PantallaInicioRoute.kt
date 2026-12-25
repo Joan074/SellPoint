@@ -21,6 +21,8 @@ fun PantallaInicioRoute(
 ) {
     val productos by productoVM.productos.collectAsState()
     val ventas    by ventaVM.ventas.collectAsState()
+    val errorProductos by productoVM.error.collectAsState()
+    val errorVentas    by ventaVM.error.collectAsState()
     val userName  = authVM.currentUser.collectAsState().value?.nombre
 
     val token = authVM.token.value
@@ -28,7 +30,7 @@ fun PantallaInicioRoute(
 
     LaunchedEffect(token) {
         if (token != null) {
-            if (productos.isEmpty()) productoVM.cargarProductos(token)
+            productoVM.cargarProductos(token)
             ventaVM.cargarVentasEntreFechas(token, hoy, hoy)
         }
     }
@@ -62,6 +64,7 @@ fun PantallaInicioRoute(
         ultimasVentasHoy   = ultimasVentasHoy,
         productosBajoStock = productosBajoStock,
         esAdmin            = authVM.esAdmin,
+        errorCarga         = errorProductos ?: errorVentas,
         onCrearProducto    = { onSeleccion(Pantalla.Crear) },
         onSincronizar      = {
             token?.let {

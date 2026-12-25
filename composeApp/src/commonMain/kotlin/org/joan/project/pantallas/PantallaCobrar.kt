@@ -40,6 +40,7 @@ import org.joan.project.viewmodel.NegocioViewModel
 import org.joan.project.viewmodel.ProductoViewModel
 import org.joan.project.viewmodel.VentaViewModel
 import org.joan.project.visual.abrirArchivoConViewer
+import org.joan.project.items.AvisoCarga
 import org.joan.project.visual.generarTicketPDF
 import org.joan.project.visual.nuevoArchivoTicket
 import coil3.compose.SubcomposeAsyncImage
@@ -76,6 +77,8 @@ fun PantallaCobrar(
 ) {
     val productos  by productoViewModel.productos.collectAsState()
     val ventas     by ventaViewModel.ventas.collectAsState()
+    val errorProductos by productoViewModel.error.collectAsState()
+    val errorVentas    by ventaViewModel.error.collectAsState()
     val clientes   by clienteViewModel.clientes.collectAsState()
     val token      = authViewModel.token.value
     val currentUser = authViewModel.currentUser.collectAsState().value
@@ -464,6 +467,17 @@ fun PantallaCobrar(
                 }
 
                 Spacer(Modifier.height(6.dp))
+
+                (errorProductos ?: errorVentas)?.let { mensaje ->
+                    AvisoCarga(mensaje, onReintentar = {
+                        token?.let { t ->
+                            val hoy = Clock.System.todayIn(TimeZone.currentSystemDefault())
+                            productoViewModel.cargarProductos(t)
+                            ventaViewModel.cargarVentasEntreFechas(t, hoy, hoy)
+                        }
+                    })
+                    Spacer(Modifier.height(6.dp))
+                }
 
                 // --- VENTAS TOTALES DEL DÍA ---
                 val totalHoy = ventas.sumOf { it.importeNeto }

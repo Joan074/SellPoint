@@ -15,16 +15,28 @@ class ProductoViewModel(private val productoService: ProductoService) {
     private val _productos = MutableStateFlow<List<ProductoResponse>>(emptyList())
     val productos: StateFlow<List<ProductoResponse>> = _productos
 
+    private val _cargando = MutableStateFlow(false)
+    val cargando: StateFlow<Boolean> = _cargando
+
+    /** Fallo de la última carga; la lista anterior se conserva. */
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error
+
     fun cargarProductos(token: String) {
         if (token == DEMO_TOKEN) {
             _productos.value = PRODUCTOS_DEMO
+            _error.value = null
             return
         }
+        _cargando.value = true
         scope.launch {
             try {
                 _productos.value = productoService.getAllProductos(token)
+                _error.value = null
             } catch (e: Exception) {
-                println("Error al cargar productos: ${e.message}")
+                _error.value = "No se han podido cargar los productos. ${e.message.orEmpty()}".trim()
+            } finally {
+                _cargando.value = false
             }
         }
     }

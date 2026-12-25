@@ -225,7 +225,8 @@ fun PantallaEditarProducto(
                         categoriaId = categoriaId.toInt(),
                         proveedorId = proveedorId.toInt(),
                         imagenUrl = imagenUrl,
-                        ivaPorcentaje = iva
+                        ivaPorcentaje = iva,
+                        stockAnterior = producto.stock
                     )
                     viewModel.actualizarProducto(producto.id, req, token, {
                         onProductoActualizado()

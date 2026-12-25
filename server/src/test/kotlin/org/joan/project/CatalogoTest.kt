@@ -56,4 +56,15 @@ class CatalogoTest {
         assertEquals(HttpStatusCode.OK, admin.delete("/clientes/${otro.id}").status)
         assertEquals(HttpStatusCode.NotFound, admin.get("/clientes/${otro.id}").status)
     }
+
+    @Test
+    fun `editar un producto no pisa las ventas hechas mientras tanto`() = conServidor {
+        val p = admin.crearProducto(1.0, stock = 10)
+        admin.vender(p to 3)
+        val soloNombre = p.aRequest().copy(nombre = "Renombrado", stockAnterior = 10)
+        assertEquals(7, admin.put("/producto/${p.id}", soloNombre).body<ProductoResponse>().stock)
+        // Entran 5 unidades: quien edita vio 10 y escribe 15
+        val reposicion = p.aRequest().copy(stock = 15, stockAnterior = 10)
+        assertEquals(12, admin.put("/producto/${p.id}", reposicion).body<ProductoResponse>().stock)
+    }
 }

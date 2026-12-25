@@ -48,6 +48,7 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.window.PopupProperties
 
 // si tu ProductoImagen está en otro paquete, ajusta este import:
+import org.joan.project.items.AvisoCarga
 import org.joan.project.ui.ProductoImagen
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -60,6 +61,8 @@ fun PantallaProductos(
     onEditarProductoClick: (ProductoResponse) -> Unit
 ) {
     val productos by productoViewModel.productos.collectAsState()
+    val cargando by productoViewModel.cargando.collectAsState()
+    val errorCarga by productoViewModel.error.collectAsState()
     val token = authViewModel.token.value
 
     var query by rememberSaveable { mutableStateOf("") }
@@ -137,6 +140,12 @@ fun PantallaProductos(
                 .padding(horizontal = if (isSmall) 12.dp else 24.dp, vertical = 12.dp)
         ) {
 
+            if (cargando) LinearProgressIndicator(Modifier.fillMaxWidth())
+            errorCarga?.let {
+                AvisoCarga(it, onReintentar = { if (token != null) productoViewModel.cargarProductos(token) })
+                Spacer(Modifier.height(8.dp))
+            }
+
             // Resumen inventario
             InventorySummary(productosFiltradosOrdenados)
             Spacer(Modifier.height(8.dp))
@@ -207,7 +216,9 @@ fun PantallaProductos(
             Spacer(Modifier.height(16.dp))
 
             if (productos.isEmpty()) {
-                EmptyState(onReload = { if (token != null) productoViewModel.cargarProductos(token) })
+                if (!cargando && errorCarga == null) {
+                    EmptyState(onReload = { if (token != null) productoViewModel.cargarProductos(token) })
+                }
                 return@Column
             }
 

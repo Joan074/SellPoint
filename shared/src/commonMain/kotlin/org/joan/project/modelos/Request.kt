@@ -44,7 +44,9 @@ data class ProductoRequest(
     val proveedorId: Int,
     val codigoBarras: String? = null,
     val imagenUrl: String? = null, // ← AÑADIDO
-    val ivaPorcentaje: Double? = null // null = no cambiarlo (o el tipo general al crear)
+    val ivaPorcentaje: Double? = null, // null = no cambiarlo (o el tipo general al crear)
+    /** Al editar, el stock que se veía al abrir el formulario: solo se aplica la diferencia. */
+    val stockAnterior: Int? = null
 )
 
 

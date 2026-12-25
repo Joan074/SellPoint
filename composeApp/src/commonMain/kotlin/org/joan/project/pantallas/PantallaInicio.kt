@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import org.joan.project.items.AvisoCarga
 import org.joan.project.db.entidades.ProductoResponse
 import org.joan.project.db.entidades.VentaResponse
 
@@ -50,7 +51,8 @@ fun PantallaInicio(
     // Dashboard
     ultimasVentasHoy: List<VentaResponse> = emptyList(),
     productosBajoStock: List<ProductoResponse> = emptyList(),
-    esAdmin: Boolean = false
+    esAdmin: Boolean = false,
+    errorCarga: String? = null
 ) {
     Box(
         modifier = Modifier
@@ -84,6 +86,11 @@ fun PantallaInicio(
                         onCerrarSesion = onCerrarSesion,
                         onAjustesClick = onAjustesClick
                     )
+                    Spacer(Modifier.height(10.dp))
+                }
+
+                errorCarga?.let {
+                    AvisoCarga(it, onReintentar = onSincronizar)
                     Spacer(Modifier.height(10.dp))
                 }
 

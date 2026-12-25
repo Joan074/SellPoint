@@ -4,12 +4,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import com.russhwolf.settings.PreferencesSettings
 import com.russhwolf.settings.Settings
+import com.sun.net.httpserver.HttpServer
 import org.joan.project.pantallas.*
 import org.joan.project.pantallas.Pantalla
+import org.joan.project.util.ServerConfig
 import org.joan.project.viewmodel.*
 import org.joan.project.visual.SellPointTheme
 import org.koin.core.context.startKoin
 import org.koin.dsl.module
+import java.net.InetSocketAddress
 import java.util.prefs.AbstractPreferences
 import kotlin.test.*
 
@@ -117,5 +120,80 @@ class PantallasTest {
             esperar(hasContentDescription("Nuevo empleado"))
             esperar(hasText("no está disponible en el modo demo", substring = true))
         }
+    }
+
+    /** Servidor mínimo para provocar fallos: [responder] da el estado y el cuerpo de cada ruta. */
+    private fun conServidorFalso(responder: (String) -> Pair<Int, String>, prueba: () -> Unit) {
+        val servidor = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        servidor.createContext("/") { peticion ->
+            val (estado, cuerpo) = responder(peticion.requestURI.path)
+            val bytes = cuerpo.toByteArray()
+            peticion.responseHeaders.add("Content-Type", "application/json")
+            peticion.sendResponseHeaders(estado, bytes.size.toLong())
+            peticion.responseBody.use { it.write(bytes) }
+        }
+        servidor.start()
+        val config: ServerConfig = koin.get()
+        config.setUrl("http://127.0.0.1:${servidor.address.port}")
+        try {
+            auth.login("ana", "clave")
+            hasta { auth.token.value == "token-ana" }
+            prueba()
+        } finally {
+            servidor.stop(0)
+            config.reset()
+        }
+    }
+
+    private fun hasta(condicion: () -> Boolean) {
+        repeat(200) { if (condicion()) return; Thread.sleep(25) }
+        fail("La condición no se ha cumplido a tiempo")
+    }
+
+    private val loginDeAna = 200 to
+        """{"token":"token-ana","expiracion":"","empleado":{"id":7,"nombre":"Ana","usuario":"ana","rol":"CAJERO"}}"""
+
+    @Test
+    fun `si el servidor rechaza la sesion se vuelve al login`() = conServidorFalso({ ruta ->
+        if (ruta == "/auth/login") loginDeAna else 401 to """{"codigo":401,"mensaje":"Sesión no válida o caducada"}"""
+    }) {
+        val productos: ProductoViewModel = koin.get()
+        productos.cargarProductos("token-antiguo")
+        hasta { productos.error.value != null }
+        assertEquals("token-ana", auth.token.value, "un token anterior no cierra la sesión actual")
+
+        productos.cargarProductos("token-ana")
+        hasta { auth.token.value == null }
+        assertNull(auth.currentUser.value)
+        assertEquals(LoginState.Caducada, auth.loginState.value)
+    }
+
+    @Test
+    fun `un fallo al cargar productos se avisa y se puede reintentar`() {
+        var averiado = true
+        conServidorFalso({ ruta ->
+            when {
+                ruta == "/auth/login" -> loginDeAna
+                averiado -> 500 to """{"codigo":500,"mensaje":"Error interno del servidor"}"""
+                else -> 200 to "[]"
+            }
+        }) {
+            val productos: ProductoViewModel = koin.get()
+            productos.cargarProductos("token-ana")
+            hasta { productos.error.value != null }
+            pantalla({ PantallaProductos(onCrearProductoClick = {}, onVolverClick = {}, onEditarProductoClick = {}) }) {
+                esperar(hasText("No se han podido cargar los productos", substring = true))
+                averiado = false
+                pulsar(onNodeWithText("Reintentar"))
+                hasta { productos.error.value == null }
+                esperar(hasText("No hay productos para mostrar"))
+            }
+        }
+        // Con el servidor ya parado
+        val productos: ProductoViewModel = koin.get()
+        koin.get<ServerConfig>().setUrl("http://127.0.0.1:1")
+        productos.cargarProductos("token-ana")
+        hasta { productos.error.value?.contains("No hay conexión con el servidor") == true }
+        koin.get<ServerConfig>().reset()
     }
 }

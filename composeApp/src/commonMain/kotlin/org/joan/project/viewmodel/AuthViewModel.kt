@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.joan.project.db.entidades.EmpleadoResponse
 import org.joan.project.service.AuthService
+import org.joan.project.service.SesionCaducada
 
 private const val KEY_TOKEN    = "auth_token"
 private const val KEY_USER_ID  = "auth_user_id"
@@ -17,7 +18,8 @@ private const val KEY_USER_ROL = "auth_user_rol"
 
 class AuthViewModel(
     private val authService: AuthService,
-    private val settings: Settings
+    private val settings: Settings,
+    sesionCaducada: SesionCaducada
 ) {
     private val _loginState  = MutableStateFlow<LoginState>(LoginState.Idle)
     val loginState: StateFlow<LoginState> = _loginState
@@ -34,6 +36,14 @@ class AuthViewModel(
     private val scope = CoroutineScope(Dispatchers.Default)
 
     init {
+        // Un 401 de una petición antigua no debe cerrar la sesión que se haya abierto después
+        sesionCaducada.alRechazar = { rechazado ->
+            if (rechazado == _token.value) {
+                olvidarSesion()
+                _loginState.value = LoginState.Caducada
+            }
+        }
+
         // Restore persisted session so validateSession() can run without login
         val savedToken = settings.getStringOrNull(KEY_TOKEN)
         if (savedToken != null) {
@@ -76,14 +86,18 @@ class AuthViewModel(
 
     fun logout() {
         val tokenToRevoke = _token.value
-        clearPersistedSession()
-        _token.value       = null
-        _currentUser.value = null
+        olvidarSesion()
         _loginState.value  = LoginState.Idle
 
         scope.launch {
             try { tokenToRevoke?.let { authService.logout(it) } } catch (_: Exception) {}
         }
+    }
+
+    private fun olvidarSesion() {
+        clearPersistedSession()
+        _token.value       = null
+        _currentUser.value = null
     }
 
     suspend fun validateSession(): Boolean =
@@ -109,6 +123,8 @@ class AuthViewModel(
 sealed class LoginState {
     object Idle    : LoginState()
     object Loading : LoginState()
+    /** El servidor ha dejado de aceptar la sesión. */
+    object Caducada : LoginState()
     data class Success(val empleado: EmpleadoResponse) : LoginState()
     data class Error(val message: String)              : LoginState()
 }

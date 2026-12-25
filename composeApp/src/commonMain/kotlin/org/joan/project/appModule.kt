@@ -16,11 +16,16 @@ import org.joan.project.viewmodel.*
 import org.joan.project.viewmodel.NegocioViewModel
 import org.koin.dsl.module
 import org.koin.core.scope.get
+import java.io.IOException
+import java.nio.channels.UnresolvedAddressException
 
 
 // AppModule.kt en commonMain
 val appModule = module {
+    single { SesionCaducada() }
+
     single {
+        val sesionCaducada = get<SesionCaducada>()
         HttpClient {
             install(ContentNegotiation) {
                 json(Json {
@@ -53,8 +58,16 @@ val appModule = module {
 
             expectSuccess = true
             HttpResponseValidator {
-                handleResponseExceptionWithRequest { causa, _ ->
+                handleResponseExceptionWithRequest { causa, peticion ->
+                    if (causa is IOException || causa is UnresolvedAddressException) {
+                        throw ApiException(0, "No hay conexión con el servidor.")
+                    }
                     val respuesta = (causa as? ResponseException)?.response ?: return@handleResponseExceptionWithRequest
+                    if (respuesta.status == HttpStatusCode.Unauthorized) {
+                        peticion.headers[HttpHeaders.Authorization]?.let {
+                            sesionCaducada.alRechazar(it.removePrefix("Bearer "))
+                        }
+                    }
                     val mensaje = runCatching { respuesta.body<ErrorResponse>().mensaje }.getOrNull()
                     throw ApiException(respuesta.status.value, mensaje ?: "Error del servidor (${respuesta.status.value})")
                 }
@@ -67,7 +80,7 @@ val appModule = module {
 
     // Servicios y ViewModels
     single { AuthService(get(), get()) }
-    single { AuthViewModel(get(), get()) }  // get() = AuthService, get() = Settings
+    single { AuthViewModel(get(), get(), get()) }
 
     single { ProductoService(get(), get()) }
     single { ProductoViewModel(get()) }

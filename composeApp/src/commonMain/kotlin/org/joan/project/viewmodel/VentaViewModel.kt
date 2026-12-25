@@ -17,6 +17,10 @@ class VentaViewModel(
     private val _ventas = MutableStateFlow<List<VentaResponse>>(emptyList())
     val ventas: StateFlow<List<VentaResponse>> = _ventas
 
+    /** Fallo de la última carga; la lista anterior se conserva. */
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error
+
     /** Ventas del modo demo, incluidas las hechas en esta sesión. */
     private val ventasDemo by lazy { MutableStateFlow(VENTAS_DEMO) }
 
@@ -31,6 +35,7 @@ class VentaViewModel(
             val desdeStr = LocalDateTime(desde, LocalTime(0, 0, 0)).toString()
             val hastaStr = LocalDateTime(hasta, LocalTime(23, 59, 59, 999_999_000)).toString()
             _ventas.value = ventasDemo.value.filter { it.fecha >= desdeStr && it.fecha <= hastaStr }
+            _error.value = null
             onSuccess()
             return
         }
@@ -39,9 +44,10 @@ class VentaViewModel(
                 val desdeStr = LocalDateTime(desde, LocalTime(0, 0, 0)).toString()
                 val hastaStr = LocalDateTime(hasta, LocalTime(23, 59, 59, 999_999_000)).toString()
                 _ventas.value = ventaService.getVentasEntreFechas(token, desdeStr, hastaStr)
+                _error.value = null
                 onSuccess()
             } catch (e: Exception) {
-                println("Error al cargar ventas: ${e.message}")
+                _error.value = "No se han podido cargar las ventas. ${e.message.orEmpty()}".trim()
                 onError(e.message ?: "Error al cargar ventas")
             }
         }

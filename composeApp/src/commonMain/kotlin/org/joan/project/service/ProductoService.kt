@@ -10,23 +10,8 @@ import org.joan.project.util.ServerConfig
 
 
 class ProductoService(private val client: HttpClient, private val serverConfig: ServerConfig) {
-    suspend fun getAllProductos(token: String): List<ProductoResponse> {
-        println("Llamando a ${serverConfig.url}/producto")
-        try {
-            val response = client.get("${serverConfig.url}/producto") {
-                header(HttpHeaders.Authorization, "Bearer $token")
-            }
-            println("Status: ${response.status}")
-            val productos: List<ProductoResponse> = response.body()
-            println("Recibidos ${productos.size} productos")
-            return productos
-        } catch (e: Exception) {
-            println("Error getAllProductos: ${e.message}")
-            throw e
-        }
-    }
-
-
+    suspend fun getAllProductos(token: String): List<ProductoResponse> =
+        client.get("${serverConfig.url}/producto") { bearerAuth(token) }.body()
 
     suspend fun crearProducto(token: String, request: ProductoRequest): ProductoResponse {
         return client.post("${serverConfig.url}/producto") {
