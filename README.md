@@ -114,13 +114,17 @@ Los sistemas TPV comerciales suelen ser caros, cerrados y difíciles de personal
 
 ### Cierre de caja
 - Resumen por método de pago desde el último cierre
-- Comparación del efectivo esperado con el contado e historial de cierres
+- Entradas y salidas de efectivo con su motivo, que cuentan en el cierre
+- Fondo inicial automático: lo que se deja en el cajón al cerrar es el fondo del día siguiente
+- Comparación del efectivo esperado con el contado; si entra una venta mientras se cuenta, avisa antes de guardar
+- Historial por meses (solo administradores) con sobras y faltas por día, detalle de cada cierre y PDF en escritorio
 
 ### Permisos
 
 | Acción | Cajero | Administrador |
 |---|---|---|
-| Cobrar, crear y editar clientes, cerrar caja | ✅ | ✅ |
+| Cobrar, crear y editar clientes, cerrar caja, apuntar entradas y salidas | ✅ | ✅ |
+| Historial de cierres de caja | — | ✅ |
 | Anular ventas | Solo las suyas de hoy | ✅ |
 | Devoluciones y precios especiales | — | ✅ |
 | Eliminar clientes; crear, editar y eliminar productos, categorías, proveedores y empleados | — | ✅ |

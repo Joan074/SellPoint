@@ -62,7 +62,8 @@ object DatabaseFactory {
         Tokens,
         Devoluciones,
         DetalleDevolucion,
-        CierresCaja
+        CierresCaja,
+        MovimientosCaja
     )
 
     /** Crea las tablas y columnas que falten sin tocar los datos que ya haya. */

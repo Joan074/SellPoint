@@ -7,6 +7,7 @@ import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import org.joan.project.db.entidades.CierreCajaRequest
 import org.joan.project.db.entidades.DevolucionRequest
+import org.joan.project.db.entidades.MovimientoCajaRequest
 import org.joan.project.db.entidades.VentaRequest
 import org.joan.project.db.repositories.CajaRepository
 import org.joan.project.db.repositories.VentaRepository
@@ -65,7 +66,14 @@ fun Route.rutasVentas(ventaRepo: VentaRepository) = route("/ventas") {
 
 fun Route.rutasCaja(cajaRepo: CajaRepository) = route("/caja") {
     get("/actual") { call.respond(cajaRepo.resumenActual()) }
-    get("/cierres") { call.respond(cajaRepo.historial()) }
+    post("/movimientos") {
+        val movimiento = cajaRepo.apuntar(call.receive<MovimientoCajaRequest>(), call.empleado())
+        call.respond(HttpStatusCode.Created, movimiento)
+    }
+    get("/cierres") {
+        call.exigirAdmin()
+        call.respond(cajaRepo.historial(call.fechaHora("desde"), call.fechaHora("hasta")))
+    }
     post("/cierres") {
         val cierre = cajaRepo.cerrar(call.receive<CierreCajaRequest>(), call.empleado())
         call.respond(HttpStatusCode.Created, cierre)

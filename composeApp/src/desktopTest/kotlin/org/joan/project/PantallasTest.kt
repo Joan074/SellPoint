@@ -7,7 +7,9 @@ import com.russhwolf.settings.PreferencesSettings
 import com.russhwolf.settings.Settings
 import com.sun.net.httpserver.HttpServer
 import kotlinx.datetime.*
-import org.joan.project.db.entidades.ProductoResponse
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import org.joan.project.db.entidades.*
 import org.joan.project.pantallas.*
 import org.joan.project.pantallas.Pantalla
 import org.joan.project.pantallas.productos.*
@@ -16,6 +18,8 @@ import org.joan.project.scanner.LectorCodigos
 import org.joan.project.util.ServerConfig
 import org.joan.project.viewmodel.*
 import org.joan.project.visual.SellPointTheme
+import org.joan.project.visual.generarPdfCierre
+import org.joan.project.visual.generarPdfCierres
 import org.joan.project.visual.generarPdfReporte
 import org.koin.core.context.startKoin
 import org.koin.dsl.module
@@ -510,6 +514,124 @@ class PantallasTest {
 
     private val loginDeAna = 200 to
         """{"token":"token-ana","expiracion":"","empleado":{"id":7,"nombre":"Ana","usuario":"ana","rol":"CAJERO"}}"""
+
+    private val loginDeAdmin get() = 200 to loginDeAna.second.replace("CAJERO", "ADMIN")
+
+    private val hoy = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+    private val apunte = MovimientoCajaResponse(1, "${hoy}T11:30:00", false, 40.0, "Panadero", "Ana")
+    private val resumenCaja = ResumenCajaResponse(
+        "${hoy}T09:00:00", "${hoy}T20:00:00", 12, efectivo = 210.5, tarjeta = 180.0, bizum = 35.0, anulado = 0.0, devuelto = 8.0,
+        fondoAnterior = 100.0, marca = "4-12"
+    )
+
+    private fun cierre(id: Int, dia: LocalDate, diferencia: Double) = CierreCajaResponse(
+        id, "Ana", resumenCaja.copy(desde = "${dia}T09:00:00", hasta = "${dia}T20:15:00", salidas = 40.0, movimientos = listOf(apunte)),
+        100.0, 270.5, 270.5 + diferencia, diferencia, "Turno de tarde", 100.0
+    )
+
+    @Test
+    fun `la caja parte del fondo anterior, cuenta las salidas y avisa si las cifras han cambiado`() {
+        var resumen = resumenCaja
+        var intentos = 0
+        conServidorFalso({ ruta ->
+            when (ruta) {
+                "/auth/login" -> loginDeAna
+                "/caja/actual" -> 200 to Json.encodeToString(ResumenCajaResponse.serializer(), resumen)
+                "/caja/movimientos" -> {
+                    resumen = resumen.copy(salidas = 40.0, movimientos = listOf(apunte), marca = "4-12-1")
+                    201 to Json.encodeToString(MovimientoCajaResponse.serializer(), apunte)
+                }
+                "/caja/cierres" -> if (intentos++ == 0) {
+                    resumen = resumen.copy(numeroVentas = 13, efectivo = 220.5, marca = "4-13-1")
+                    409 to """{"codigo":409,"mensaje":"Ha habido ventas mientras contabas"}"""
+                } else {
+                    val hecho = cierre(5, hoy, 0.0)
+                    resumen = ResumenCajaResponse("${hoy}T20:15:00", "${hoy}T20:15:01", 0, 0.0, 0.0, 0.0, 0.0, 0.0, fondoAnterior = 100.0, marca = "5-0")
+                    201 to Json.encodeToString(CierreCajaResponse.serializer(), hecho)
+                }
+                else -> 200 to "[]"
+            }
+        }) {
+            recibido.clear()
+            pantalla({ PantallaCierreCaja(onVolverClick = {}) }) {
+                esperar(hasText("Fondo inicial"))
+                onNodeWithText("€ 310,50").assertExists()
+                onNodeWithText("Historial").assertDoesNotExist()
+                onNodeWithText("Cerrar caja").assertIsNotEnabled()
+
+                pulsar(onNodeWithText("Sacar dinero"))
+                esperar(hasText("Sacar dinero de la caja"))
+                onNodeWithText("Apuntar").assertIsNotEnabled()
+                onNode(hasSetTextAction() and hasText("Importe")).performTextInput("40")
+                onNode(hasSetTextAction() and hasText("Motivo")).performTextInput("Panadero")
+                mainClock.advanceTimeBy(300)
+                pulsar(onNodeWithText("Apuntar"))
+                esperar(hasText("€ 270,50"))
+                onNodeWithText("Panadero").assertExists()
+
+                fun campo(nombre: String) = onNode(hasSetTextAction() and hasText(nombre))
+                campo("Efectivo contado").performTextInput("90")
+                mainClock.advanceTimeBy(300)
+                onNodeWithText("No puede ser más de lo que has contado").assertExists()
+                campo("Efectivo contado").performTextReplacement("280,50")
+                mainClock.advanceTimeBy(300)
+                onNodeWithText("Sobran € 10,00").assertExists()
+                onNodeWithText("€ 180,50").assertExists()
+
+                pulsar(onNodeWithText("Cerrar caja"))
+                pulsar(onNodeWithText("Sí, cerrar"))
+                esperar(hasText("Ha habido ventas mientras contabas"))
+                esperar(hasText("La caja cuadra"))
+                campo("Efectivo contado").assert(hasText("280,50"))
+
+                pulsar(onNodeWithText("Cerrar caja"))
+                pulsar(onNodeWithText("Sí, cerrar"))
+                esperar(hasText("Caja cerrada"))
+                pulsar(onNodeWithText("Hecho"))
+                esperar(hasText("Al escribirlo verás aquí si cuadra"))
+            }
+            val cierres = recibido.filter { it.first == "/caja/cierres" }.map { Json.decodeFromString(CierreCajaRequest.serializer(), it.second) }
+            assertEquals(listOf("4-12-1", "4-13-1"), cierres.map { it.marca })
+            assertEquals(CierreCajaRequest(100.0, 280.5, null, 100.0, "4-13-1"), cierres.last())
+            assertFalse(recibido.any { it.first == "/caja/movimientos" && "claveIdempotencia" !in it.second })
+        }
+    }
+
+    @Test
+    fun `el historial suma el mes y ensenia cada cierre`() = conServidorFalso({ ruta ->
+        when (ruta) {
+            "/auth/login" -> loginDeAdmin
+            "/caja/actual" -> 200 to Json.encodeToString(ResumenCajaResponse.serializer(), resumenCaja)
+            "/caja/cierres" -> 200 to Json.encodeToString(
+                ListSerializer(CierreCajaResponse.serializer()), listOf(cierre(3, hoy, -5.5), cierre(2, hoy, 2.0), cierre(1, hoy, 0.0))
+            )
+            else -> 200 to "[]"
+        }
+    }) {
+        pantalla({ PantallaCierreCaja(onVolverClick = {}) }) {
+            esperar(hasText("Historial"))
+            pulsar(onNodeWithText("Historial"))
+            esperar(hasText("Faltan € 3,50"))
+            onNodeWithText("1 de 3").assertExists()
+            pulsar(onAllNodesWithContentDescription("Ver detalle").onFirst())
+            onNodeWithText("Panadero").assertExists()
+            onNodeWithText("€ 265,00").assertExists()
+        }
+    }
+
+    @Test
+    fun `los cierres se guardan en PDF`() {
+        val lista = listOf(cierre(2, hoy, -5.5), cierre(1, hoy, 0.0))
+        val archivo = java.io.File.createTempFile("cierre", ".pdf")
+        try {
+            generarPdfCierre(archivo.path, "Tienda", lista.first())
+            assertEquals("%PDF", archivo.readBytes().decodeToString(0, 4))
+            generarPdfCierres(archivo.path, "Tienda", "Diciembre", lista)
+            assertEquals("%PDF", archivo.readBytes().decodeToString(0, 4))
+        } finally {
+            archivo.delete()
+        }
+    }
 
     @Test
     fun `si el servidor rechaza la sesion se vuelve al login`() = conServidorFalso({ ruta ->

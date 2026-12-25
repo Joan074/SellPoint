@@ -128,7 +128,7 @@ internal fun Leyenda(color: Color, texto: String) = Row(verticalAlignment = Alig
 
 /** Línea fija bajo el título con el detalle de lo que se señala; con el dedo funciona igual que con el ratón. */
 @Composable
-private fun Detalle(texto: String?, ayuda: String) = Text(
+internal fun Detalle(texto: String?, ayuda: String) = Text(
     texto ?: ayuda,
     modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp),
     style = MaterialTheme.typography.bodyMedium,
@@ -137,7 +137,7 @@ private fun Detalle(texto: String?, ayuda: String) = Text(
 )
 
 /** Avisa de la posición señalada, o null cuando el ratón sale. */
-private fun Modifier.senalar(clave: Any?, alSenalar: (Offset?, IntSize) -> Unit) = pointerInput(clave) {
+internal fun Modifier.senalar(clave: Any?, alSenalar: (Offset?, IntSize) -> Unit) = pointerInput(clave) {
     awaitPointerEventScope {
         while (true) {
             val evento = awaitPointerEvent()

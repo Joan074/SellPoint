@@ -21,6 +21,7 @@ class VentaRepository(
 ) {
 
     suspend fun crearVenta(request: VentaRequest, empleado: EmpleadoPrincipal): VentaResponse = dbQuery {
+        esperarCierreEnCurso()
         // Reintento de una venta que ya se guardó (p. ej. la respuesta se perdió por la red)
         request.claveIdempotencia?.let { clave ->
             require(clave.length <= 64) { "Clave de idempotencia demasiado larga" }
@@ -204,6 +205,7 @@ class VentaRepository(
             ?: throw NoEncontradoException("Venta no encontrada")
 
     suspend fun anularVenta(id: Int, empleado: EmpleadoPrincipal): VentaResponse = dbQuery {
+        esperarCierreEnCurso()
         val fila = bloquear(id)
         if (fila[Ventas.estado] == ESTADO_ANULADA) return@dbQuery buscar(id)!!
 
@@ -228,6 +230,7 @@ class VentaRepository(
 
     suspend fun devolver(id: Int, request: DevolucionRequest, empleado: EmpleadoPrincipal): VentaResponse = dbQuery {
         if (!empleado.esAdmin) throw ProhibidoException("Solo un administrador puede registrar devoluciones")
+        esperarCierreEnCurso()
         val fila = bloquear(id)
         if (fila[Ventas.estado] == ESTADO_ANULADA) throw ConflictoException("La venta está anulada")
         require(request.items.isNotEmpty()) { "Indica qué productos se devuelven" }

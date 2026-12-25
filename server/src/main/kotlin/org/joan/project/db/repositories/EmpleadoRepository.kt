@@ -63,9 +63,10 @@ class EmpleadoRepository {
         comprobarQuedaOtroAdmin(id)
         val tieneActividad = Ventas.select { Ventas.empleadoId eq id }.any() ||
             Devoluciones.select { Devoluciones.empleadoId eq id }.any() ||
-            CierresCaja.select { CierresCaja.empleadoId eq id }.any()
+            CierresCaja.select { CierresCaja.empleadoId eq id }.any() ||
+            MovimientosCaja.select { MovimientosCaja.empleadoId eq id }.any()
         if (tieneActividad) {
-            throw ConflictoException("El empleado tiene ventas o cierres registrados; cámbiale la contraseña para retirarle el acceso")
+            throw ConflictoException("El empleado tiene ventas o movimientos de caja registrados; cámbiale la contraseña para retirarle el acceso")
         }
         Tokens.deleteWhere { empleadoId eq id }
         Empleados.deleteWhere { Empleados.id eq id } > 0

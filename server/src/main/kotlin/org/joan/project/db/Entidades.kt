@@ -145,4 +145,16 @@ object CierresCaja : IntIdTable("cierres_caja") {
     val fondoInicial = decimal("fondo_inicial", 12, 2)
     val efectivoContado = decimal("efectivo_contado", 12, 2)
     val nota = varchar("nota", 500).nullable()
+    val entradas = decimal("entradas", 12, 2).default(BigDecimal.ZERO)
+    val salidas = decimal("salidas", 12, 2).default(BigDecimal.ZERO)
+    val fondoSiguiente = decimal("fondo_siguiente", 12, 2).nullable()
+}
+
+/** Dinero que entra o sale del cajón sin ser una venta: pagos a proveedores, cambio, retiradas. */
+object MovimientosCaja : IntIdTable("movimientos_caja") {
+    val empleadoId = integer("empleado_id").references(Empleados.id)
+    val fecha = datetime("fecha").index()
+    val importe = decimal("importe", 12, 2) // negativo si sale
+    val motivo = varchar("motivo", 200)
+    val claveIdempotencia = varchar("clave_idempotencia", 64).nullable().uniqueIndex()
 }

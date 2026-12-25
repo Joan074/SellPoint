@@ -2,6 +2,8 @@ package org.joan.project.viewmodel
 
 import org.joan.project.db.entidades.CierreCajaRequest
 import org.joan.project.db.entidades.CierreCajaResponse
+import org.joan.project.db.entidades.MovimientoCajaRequest
+import org.joan.project.db.entidades.MovimientoCajaResponse
 import org.joan.project.db.entidades.ResumenCajaResponse
 import org.joan.project.service.CajaService
 
@@ -12,9 +14,15 @@ class CajaViewModel(private val service: CajaService) {
         return service.resumenActual(token)
     }
 
-    suspend fun historial(token: String): List<CierreCajaResponse> {
+    /** Los cierres hechos entre dos momentos, el último primero. Solo para administradores. */
+    suspend fun historial(token: String, desde: String, hasta: String): List<CierreCajaResponse> {
         exigirServidor(token)
-        return service.historial(token)
+        return service.historial(token, desde, hasta)
+    }
+
+    suspend fun apuntar(token: String, request: MovimientoCajaRequest): MovimientoCajaResponse {
+        exigirServidor(token)
+        return service.apuntar(token, request)
     }
 
     suspend fun cerrar(token: String, request: CierreCajaRequest): CierreCajaResponse {

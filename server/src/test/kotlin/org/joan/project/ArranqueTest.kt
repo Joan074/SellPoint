@@ -7,7 +7,10 @@ import org.jetbrains.exposed.sql.*
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.transactions.transaction
 import org.joan.project.db.*
+import org.joan.project.db.entidades.CierreCajaRequest
+import org.joan.project.db.entidades.CierreCajaResponse
 import org.joan.project.db.entidades.ProductoResponse
+import org.joan.project.db.entidades.ResumenCajaResponse
 import org.joan.project.db.entidades.VentaResponse
 import org.joan.project.db.seguridad.Password
 import org.junit.Test
@@ -43,10 +46,12 @@ class ArranqueTest {
     fun `una base de datos anterior se actualiza conservando productos y ventas`() = conServidor {
         val p = admin.crearProducto(5.0)
         val venta = admin.vender(p to 1).body<VentaResponse>()
+        val cierre = admin.post("/caja/cierres", CierreCajaRequest(20.0, 25.0)).body<CierreCajaResponse>()
         transaction {
-            exec("DROP TABLE ${DetalleDevolucion.tableName}, ${Devoluciones.tableName}, ${CierresCaja.tableName}")
+            exec("DROP TABLE ${DetalleDevolucion.tableName}, ${Devoluciones.tableName}, ${MovimientosCaja.tableName}")
             listOf(
-                Productos.ivaPorcentaje, DetalleVenta.ivaPorcentaje, Ventas.fechaAnulacion, Ventas.claveIdempotencia
+                Productos.ivaPorcentaje, DetalleVenta.ivaPorcentaje, Ventas.fechaAnulacion, Ventas.claveIdempotencia,
+                CierresCaja.entradas, CierresCaja.salidas, CierresCaja.fondoSiguiente
             ).forEach { exec("ALTER TABLE ${it.table.nameInDatabaseCase()} DROP COLUMN ${it.name}") }
         }
 
@@ -57,7 +62,8 @@ class ArranqueTest {
         val antigua = admin.get("/ventas/${venta.id}").body<VentaResponse>()
         assertEquals(5.0, antigua.total)
         assertNull(antigua.items.single().ivaPorcentaje)
-        assertEquals(HttpStatusCode.OK, admin.get("/caja/actual").status)
+        assertEquals(cierre, admin.get("/caja/cierres").body<List<CierreCajaResponse>>().first())
+        assertNull(admin.get("/caja/actual").body<ResumenCajaResponse>().fondoAnterior)
         assertEquals(HttpStatusCode.Created, admin.vender(p to 1).status)
     }
 
