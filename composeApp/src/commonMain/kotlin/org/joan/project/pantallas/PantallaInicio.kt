@@ -551,14 +551,14 @@ private fun StatsRow(
         // 2x2 grid en móvil
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 KpiCard(icon = Icons.Default.Inventory,   label = "Productos",  value = totalProductos.toString(),              isMobile = true, modifier = Modifier.weight(1f))
                 KpiCard(icon = Icons.Default.AttachMoney, label = "Inventario", value = formatMoney(valorInventario, currency),  isMobile = true, modifier = Modifier.weight(1f))
             }
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 KpiCard(icon = Icons.Default.Warning,     label = "Bajo stock", value = bajoStock.toString(),                   tone = KpiTone.Warning, isMobile = true, modifier = Modifier.weight(1f))
@@ -595,7 +595,8 @@ private fun KpiCard(
     val iconTint = if (tone == KpiTone.Warning) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.tertiary
 
     ElevatedCard(
-        modifier  = modifier.height(if (isMobile) 70.dp else if (isSmall) 64.dp else 82.dp),
+        // En el móvil crece con su contenido: con una altura fija la cifra salía cortada
+        modifier  = if (isMobile) modifier.fillMaxHeight() else modifier.height(if (isSmall) 64.dp else 82.dp),
         shape     = RoundedCornerShape(14.dp),
         elevation = CardDefaults.elevatedCardElevation(if (isMobile) 2.dp else 3.dp),
         colors    = CardDefaults.elevatedCardColors(containerColor = bg)
