@@ -26,16 +26,16 @@ kotlin {
     sourceSets {
         val commonMain by getting {
             dependencies {
-                implementation("io.insert-koin:koin-core:3.5.3")
-                implementation("io.insert-koin:koin-compose:1.0.4")
+                implementation(libs.koin.core)
+                implementation(libs.koin.compose)
 
-                implementation("io.ktor:ktor-client-core:2.3.10")
-                implementation("io.ktor:ktor-client-content-negotiation:2.3.10")
-                implementation("io.ktor:ktor-serialization-kotlinx-json:2.3.10")
-                implementation("io.ktor:ktor-client-logging:2.3.10")
+                implementation(libs.ktor.client.core)
+                implementation(libs.ktor.client.content.negotiation)
+                implementation(libs.ktor.serialization.kotlinx.json)
+                implementation(libs.ktor.client.logging)
 
-                implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
-                implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3")
+                implementation(libs.kotlinx.serialization.json)
+                implementation(libs.kotlinx.coroutines.core)
 
                 implementation(compose.runtime)
                 implementation(compose.foundation)
@@ -44,13 +44,13 @@ kotlin {
                 implementation(compose.materialIconsExtended)
 
                 // Image loading with Coil3
-                implementation("io.coil-kt.coil3:coil-compose:3.0.4")
+                implementation(libs.coil3.compose)
 
                 // Date/time multiplatform
-                implementation("org.jetbrains.kotlinx:kotlinx-datetime:0.6.0")
+                implementation(libs.kotlinx.datetime)
 
                 // Persistent settings
-                implementation("com.russhwolf:multiplatform-settings:1.1.1")
+                implementation(libs.multiplatform.settings)
 
                 implementation(project(":shared"))
             }
@@ -65,19 +65,17 @@ kotlin {
         val desktopMain by getting {
             dependencies {
                 implementation(compose.desktop.currentOs)
+                implementation(libs.kotlinx.coroutines.swing)
 
                 // Ktor CIO engine (desktop only)
                 implementation(libs.ktor.client.cio)
 
-                implementation("org.jetbrains.skiko:skiko:0.8.15")
-                implementation("org.slf4j:slf4j-api:2.0.9")
-                implementation("ch.qos.logback:logback-classic:1.4.11")
+                implementation(libs.logback)
 
-                implementation("com.github.librepdf:openpdf:1.3.30")
-                implementation("com.itextpdf:itextpdf:5.5.13.3")
+                implementation(libs.openpdf)
 
                 // Coil3 OkHttp network fetcher (JVM desktop)
-                implementation("io.coil-kt.coil3:coil-network-okhttp:3.0.4")
+                implementation(libs.coil3.network.okhttp)
             }
         }
 
@@ -90,22 +88,19 @@ kotlin {
 
         val androidMain by getting {
             dependencies {
-                implementation("androidx.activity:activity-compose:1.9.3")
-                implementation("androidx.core:core-ktx:1.13.1")
+                implementation(libs.androidx.activity.compose)
+                implementation(libs.androidx.core.ktx)
 
                 // Ktor OkHttp engine (Android)
-                implementation("io.ktor:ktor-client-okhttp:2.3.10")
+                implementation(libs.ktor.client.okhttp)
 
                 // Coil3 OkHttp network fetcher (Android)
-                implementation("io.coil-kt.coil3:coil-network-okhttp:3.0.4")
+                implementation(libs.coil3.network.okhttp)
 
                 // Koin Android
-                implementation("io.insert-koin:koin-android:3.5.3")
+                implementation(libs.koin.android)
             }
         }
-    }
-    sourceSets.commonTest.dependencies {
-        implementation(kotlin("test"))
     }
 }
 
