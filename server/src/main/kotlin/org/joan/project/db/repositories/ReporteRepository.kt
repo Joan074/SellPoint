@@ -1,6 +1,7 @@
 package org.joan.project.db.repositories
 
-import org.jetbrains.exposed.sql.*
+import org.jetbrains.exposed.v1.core.*
+import org.jetbrains.exposed.v1.jdbc.*
 import org.joan.project.db.*
 import org.joan.project.db.DatabaseFactory.dbQuery
 import org.joan.project.db.entidades.*
@@ -48,13 +49,12 @@ class ReporteRepository(private val ventaRepository: VentaRepository) {
 
     suspend fun obtenerTotalesPorMetodoPago(): Map<String, Double> = dbQuery {
         val sumaVentas = Ventas.total.sum()
-        val cobrado = Ventas.slice(Ventas.metodoPago, sumaVentas)
-            .select { Ventas.estado neq ESTADO_ANULADA }
+        val cobrado = Ventas.select(Ventas.metodoPago, sumaVentas)
+            .where { Ventas.estado neq ESTADO_ANULADA }
             .groupBy(Ventas.metodoPago)
             .associate { it[Ventas.metodoPago] to (it[sumaVentas]?.aCentimos() ?: 0L) }
         val sumaDevoluciones = Devoluciones.total.sum()
-        val devuelto = Devoluciones.slice(Devoluciones.metodoPago, sumaDevoluciones)
-            .selectAll()
+        val devuelto = Devoluciones.select(Devoluciones.metodoPago, sumaDevoluciones)
             .groupBy(Devoluciones.metodoPago)
             .associate { it[Devoluciones.metodoPago] to (it[sumaDevoluciones]?.aCentimos() ?: 0L) }
         cobrado.mapValues { (metodo, importe) -> CalculoVenta.aEuros(importe - (devuelto[metodo] ?: 0L)) }

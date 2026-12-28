@@ -4,8 +4,9 @@ import com.sun.net.httpserver.HttpServer
 import io.ktor.client.call.*
 import io.ktor.client.request.*
 import io.ktor.http.*
-import org.jetbrains.exposed.sql.update
-import org.jetbrains.exposed.sql.transactions.transaction
+import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.jdbc.update
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.joan.project.db.Productos
 import org.joan.project.db.entidades.*
 import org.junit.Test

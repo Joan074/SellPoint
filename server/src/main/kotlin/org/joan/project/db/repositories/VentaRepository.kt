@@ -1,6 +1,7 @@
 package org.joan.project.db.repositories
 
-import org.jetbrains.exposed.sql.*
+import org.jetbrains.exposed.v1.core.*
+import org.jetbrains.exposed.v1.jdbc.*
 import org.joan.project.db.*
 import org.joan.project.db.DatabaseFactory.dbQuery
 import org.joan.project.db.entidades.*
@@ -29,7 +30,7 @@ class VentaRepository(
         // Reintento de una venta que ya se guardó (p. ej. la respuesta se perdió por la red)
         request.claveIdempotencia?.let { clave ->
             require(clave.length <= 64) { "Clave de idempotencia demasiado larga" }
-            Ventas.select { Ventas.claveIdempotencia eq clave }.singleOrNull()
+            Ventas.selectAll().where { Ventas.claveIdempotencia eq clave }.singleOrNull()
                 ?.let { previa ->
                     // Se guardó, pero la respuesta no llegó y el cliente se fue con el ticket del aparato
                     request.sinConexion?.let { ponerNumeroDelAparato(previa, it) }
@@ -49,7 +50,7 @@ class VentaRepository(
         val cliente = request.clienteId?.let { clienteRepository.getById(it) }
         require(cliente != null || request.clienteId == null || diferida != null) { "Cliente no encontrado" }
         val vendedor = request.empleadoId?.takeIf { id ->
-            diferida != null && Empleados.select { Empleados.id eq id }.any()
+            diferida != null && Empleados.selectAll().where { Empleados.id eq id }.any()
         } ?: empleado.id
 
         val productos = items.associate { item ->
@@ -116,9 +117,9 @@ class VentaRepository(
     suspend fun registrarAparato(request: AparatoRequest): AparatoResponse = dbQuery {
         require(request.clave.length in 16..64) { "Clave de aparato no válida" }
         require(request.tipo in setOf("C", "M")) { "Tipo de aparato no válido" }
-        val previo = Aparatos.select { Aparatos.clave eq request.clave }.singleOrNull()
+        val previo = Aparatos.selectAll().where { Aparatos.clave eq request.clave }.singleOrNull()
         if (previo != null) return@dbQuery AparatoResponse(previo.serie())
-        val siguiente = (Aparatos.select { Aparatos.tipo eq request.tipo }.maxOfOrNull { it[Aparatos.numero] } ?: 0) + 1
+        val siguiente = (Aparatos.selectAll().where { Aparatos.tipo eq request.tipo }.maxOfOrNull { it[Aparatos.numero] } ?: 0) + 1
         Aparatos.insert {
             it[clave] = request.clave
             it[tipo] = request.tipo
@@ -131,13 +132,13 @@ class VentaRepository(
 
     /** El número tiene que ser de la serie de ese aparato y no estar ya usado en otra venta. */
     private fun comprobarNumero(diferida: VentaSinConexion) {
-        val serie = Aparatos.select { Aparatos.clave eq diferida.aparato }.singleOrNull()?.serie()
+        val serie = Aparatos.selectAll().where { Aparatos.clave eq diferida.aparato }.singleOrNull()?.serie()
             ?: throw ConflictoException("Este aparato no está registrado en el servidor")
         val numero = diferida.numeroTicket
         require(numero.startsWith("$serie-") && numero.removePrefix("$serie-").matches(Regex("\\d{6,9}"))) {
             "El número de ticket $numero no es de la serie $serie"
         }
-        if (Ventas.select { Ventas.numeroTicket eq numero }.any()) {
+        if (Ventas.selectAll().where { Ventas.numeroTicket eq numero }.any()) {
             throw ConflictoException("Ya hay otra venta con el ticket $numero")
         }
     }
@@ -197,7 +198,7 @@ class VentaRepository(
         estado: String? = null,
         clienteId: Int? = null
     ): List<VentaResponse> = dbQuery {
-        val query = Ventas.select { Ventas.fecha.between(desde, hasta) }
+        val query = Ventas.selectAll().where { Ventas.fecha.between(desde, hasta) }
         estado?.let { query.andWhere { Ventas.estado eq it.uppercase() } }
         clienteId?.let { query.andWhere { Ventas.clienteId eq it } }
         construirVentas(query.orderBy(Ventas.id).toList())
@@ -206,7 +207,7 @@ class VentaRepository(
     suspend fun obtenerVentaPorId(id: Int): VentaResponse? = dbQuery { buscar(id) }
 
     private fun buscar(id: Int): VentaResponse? =
-        construirVentas(Ventas.select { Ventas.id eq id }.toList()).singleOrNull()
+        construirVentas(Ventas.selectAll().where { Ventas.id eq id }.toList()).singleOrNull()
 
     /** Carga líneas, clientes y empleados de todas las ventas de una vez, no venta a venta. */
     private fun construirVentas(filas: List<ResultRow>): List<VentaResponse> {
@@ -214,17 +215,17 @@ class VentaRepository(
         val ids = filas.map { it[Ventas.id] }
 
         val detalles = DetalleVenta.innerJoin(Productos)
-            .select { DetalleVenta.ventaId inList ids }
+            .selectAll().where { DetalleVenta.ventaId inList ids }
             .orderBy(DetalleVenta.productoId)
             .groupBy { it[DetalleVenta.ventaId].value }
         val devueltas = DetalleDevolucion.innerJoin(Devoluciones)
-            .select { Devoluciones.ventaId inList ids }
+            .selectAll().where { Devoluciones.ventaId inList ids }
             .groupBy { it[Devoluciones.ventaId].value }
         val empleados = Empleados
-            .select { Empleados.id inList filas.map { it[Ventas.empleadoId] }.distinct() }
+            .selectAll().where { Empleados.id inList filas.map { it[Ventas.empleadoId] }.distinct() }
             .associate { it[Empleados.id].value to it[Empleados.nombre] }
         val clientes = Clientes
-            .select { Clientes.id inList filas.mapNotNull { it[Ventas.clienteId] }.distinct() }
+            .selectAll().where { Clientes.id inList filas.mapNotNull { it[Ventas.clienteId] }.distinct() }
             .associate { it[Clientes.id].value to it[Clientes.nombre] }
 
         return filas.map { fila ->
@@ -285,7 +286,7 @@ class VentaRepository(
 
     /** Bloquea la venta hasta el final de la transacción, para no anular o devolver dos veces a la vez. */
     private fun bloquear(id: Int): ResultRow =
-        Ventas.select { Ventas.id eq id }.forUpdate().singleOrNull()
+        Ventas.selectAll().where { Ventas.id eq id }.forUpdate().singleOrNull()
             ?: throw NoEncontradoException("Venta no encontrada")
 
     suspend fun anularVenta(id: Int, empleado: EmpleadoPrincipal): VentaResponse = dbQuery {
@@ -298,7 +299,7 @@ class VentaRepository(
         if (!empleado.esAdmin && !propiaDeHoy) {
             throw ProhibidoException("Solo un administrador puede anular ventas de otros días o de otro empleado")
         }
-        if (Devoluciones.select { Devoluciones.ventaId eq id }.any()) {
+        if (Devoluciones.selectAll().where { Devoluciones.ventaId eq id }.any()) {
             throw ConflictoException("La venta ya tiene devoluciones; devuelve el resto en lugar de anularla")
         }
 
@@ -306,7 +307,7 @@ class VentaRepository(
             it[estado] = ESTADO_ANULADA
             it[fechaAnulacion] = LocalDateTime.now()
         }
-        DetalleVenta.select { DetalleVenta.ventaId eq id }.orderBy(DetalleVenta.productoId).toList().forEach {
+        DetalleVenta.selectAll().where { DetalleVenta.ventaId eq id }.orderBy(DetalleVenta.productoId).toList().forEach {
             productoRepository.sumarStock(it[DetalleVenta.productoId].value, it[DetalleVenta.cantidad])
         }
         buscar(id)!!

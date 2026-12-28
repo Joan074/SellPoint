@@ -1,9 +1,9 @@
 package org.joan.project.db
 
 import io.ktor.server.application.*
-import org.jetbrains.exposed.sql.*
-import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
-import org.jetbrains.exposed.sql.transactions.transaction
+import org.jetbrains.exposed.v1.core.*
+import org.jetbrains.exposed.v1.jdbc.*
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.joan.project.db.entidades.LONGITUD_MINIMA_CONTRASENA
 import org.joan.project.db.seguridad.Password
 import java.math.BigDecimal
@@ -70,7 +70,7 @@ internal fun asegurarAdmin(app: Application, contrasena: String?) {
         "ADMIN_PASSWORD debe tener al menos $LONGITUD_MINIMA_CONTRASENA caracteres"
     }
     transaction {
-        val admin = Empleados.select { Empleados.usuario eq "admin" }.singleOrNull()
+        val admin = Empleados.selectAll().where { Empleados.usuario eq "admin" }.singleOrNull()
         when {
             admin == null -> {
                 val hayOtroAdmin = Empleados.selectAll().any { it[Empleados.rol].equals(ROL_ADMIN, ignoreCase = true) }
@@ -103,7 +103,7 @@ private fun seedDatosIniciales(app: Application) {
         // ── Categorías ──────────────────────────────────────────────────
         var nuevasCategorias = 0
         for (nombre in CATEGORIAS_SEED) {
-            val existe = Categorias.select { Categorias.nombre eq nombre }.any()
+            val existe = Categorias.selectAll().where { Categorias.nombre eq nombre }.any()
             if (!existe) {
                 Categorias.insert { it[Categorias.nombre] = nombre }
                 nuevasCategorias++
@@ -124,13 +124,13 @@ private fun seedDatosIniciales(app: Application) {
             }[Proveedores.id].value
 
         // ── Productos de Pan ─────────────────────────────────────────────
-        val panId = Categorias.select { Categorias.nombre eq "Pan" }
+        val panId = Categorias.selectAll().where { Categorias.nombre eq "Pan" }
             .firstOrNull()?.get(Categorias.id)?.value
 
         if (panId != null) {
             var nuevosProductos = 0
             for (nombreProducto in PRODUCTOS_PAN_SEED) {
-                val existe = Productos.select {
+                val existe = Productos.selectAll().where {
                     (Productos.nombre eq nombreProducto) and
                     (Productos.categoriaId eq panId)
                 }.any()

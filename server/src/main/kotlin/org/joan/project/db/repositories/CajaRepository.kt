@@ -1,7 +1,8 @@
 package org.joan.project.db.repositories
 
-import org.jetbrains.exposed.sql.*
-import org.jetbrains.exposed.sql.transactions.TransactionManager
+import org.jetbrains.exposed.v1.core.*
+import org.jetbrains.exposed.v1.jdbc.*
+import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
 import org.joan.project.db.*
 import org.joan.project.db.DatabaseFactory.dbQuery
 import org.joan.project.db.entidades.*
@@ -13,7 +14,7 @@ private val TABLA_CIERRES get() = CierresCaja.nameInDatabaseCase()
 /**
  * Todo lo que mueve dinero lo llama antes de nada: si se está cerrando la caja, espera, y su hora queda
  * después del cierre. Sin esto, una venta guardada justo entonces no entraría en ningún cierre.
- * Tiene que ser la primera orden de la transacción, porque la primera lectura fija lo que se ve.
+ * Tiene que ser la primera orden de la transacción, para que todo lo que se lea sea posterior al cierre.
  */
 internal fun esperarCierreEnCurso() {
     TransactionManager.current().exec("LOCK TABLE $TABLA_CIERRES IN ROW SHARE MODE")
@@ -54,15 +55,15 @@ class CajaRepository {
 
         // Una venta anulada entró en caja y luego salió. Las anuladas antes de guardar la fecha
         // de anulación no se pueden situar, así que se dejan fuera.
-        val ventas = Ventas.select {
+        val ventas = Ventas.selectAll().where {
             (((Ventas.fechaCaja.isNull()) and (Ventas.fecha greater desde) and (Ventas.fecha lessEq hasta)) or
                 ((Ventas.fechaCaja greater desde) and (Ventas.fechaCaja lessEq hasta))) and
                 ((Ventas.estado neq ESTADO_ANULADA) or Ventas.fechaAnulacion.isNotNull())
         }.toList()
-        val anuladas = Ventas.select {
+        val anuladas = Ventas.selectAll().where {
             (Ventas.fechaAnulacion greater desde) and (Ventas.fechaAnulacion lessEq hasta)
         }.toList()
-        val devoluciones = Devoluciones.select {
+        val devoluciones = Devoluciones.selectAll().where {
             (Devoluciones.fecha greater desde) and (Devoluciones.fecha lessEq hasta)
         }.toList()
 

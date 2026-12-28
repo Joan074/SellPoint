@@ -1,7 +1,8 @@
 package org.joan.project.db.repositories
 
 import org.joan.project.db.DatabaseFactory.dbQuery
-import org.jetbrains.exposed.sql.*
+import org.jetbrains.exposed.v1.core.*
+import org.jetbrains.exposed.v1.jdbc.*
 import org.joan.project.db.Proveedores
 import org.joan.project.db.entidades.ProveedorRequest
 import org.joan.project.db.entidades.ProveedorResponse
@@ -9,7 +10,7 @@ import org.joan.project.db.entidades.ProveedorResponse
 class ProveedorRepository {
 
     suspend fun getAll(): List<ProveedorResponse> = dbQuery {
-        Proveedores.select { Proveedores.activo eq true }.map { row ->
+        Proveedores.selectAll().where { Proveedores.activo eq true }.map { row ->
             ProveedorResponse(
                 id = row[Proveedores.id].value,
                 nombre = row[Proveedores.nombre],
@@ -24,7 +25,7 @@ class ProveedorRepository {
     }
 
     suspend fun getById(id: Int): ProveedorResponse? = dbQuery {
-        Proveedores.select { (Proveedores.id eq id) and (Proveedores.activo eq true) }
+        Proveedores.selectAll().where { (Proveedores.id eq id) and (Proveedores.activo eq true) }
             .map { row ->
                 ProveedorResponse(
                     id = row[Proveedores.id].value,

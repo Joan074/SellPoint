@@ -10,8 +10,8 @@ import io.ktor.serialization.kotlinx.json.*
 import io.ktor.server.testing.*
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres
 import kotlinx.serialization.json.Json
-import org.jetbrains.exposed.sql.selectAll
-import org.jetbrains.exposed.sql.transactions.transaction
+import org.jetbrains.exposed.v1.jdbc.selectAll
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.joan.project.db.Categorias
 import org.joan.project.db.Proveedores
 import org.joan.project.db.entidades.*

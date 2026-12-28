@@ -1,8 +1,8 @@
 package org.joan.project.db.repositories
 
 import org.joan.project.db.DatabaseFactory.dbQuery
-import org.jetbrains.exposed.sql.*
-import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.v1.core.*
+import org.jetbrains.exposed.v1.jdbc.*
 import org.joan.project.db.Clientes
 import org.joan.project.db.Ventas
 import org.joan.project.db.entidades.ClienteRequest
@@ -14,7 +14,7 @@ class ClienteRepository {
     }
 
     suspend fun getById(id: Int): ClienteResponse? = dbQuery {
-        Clientes.select { Clientes.id eq id }
+        Clientes.selectAll().where { Clientes.id eq id }
             .map { toClienteResponse(it) }
             .singleOrNull()
     }
@@ -27,7 +27,7 @@ class ClienteRepository {
         }
 
         // Obtener el cliente recién creado para construir la respuesta
-        Clientes.select { Clientes.id eq insertStatement[Clientes.id] }
+        Clientes.selectAll().where { Clientes.id eq insertStatement[Clientes.id] }
             .map { toClienteResponse(it) }
             .single()
     }
@@ -41,7 +41,7 @@ class ClienteRepository {
     }
 
     suspend fun delete(id: Int): Boolean = dbQuery {
-        if (Ventas.select { Ventas.clienteId eq id }.any()) {
+        if (Ventas.selectAll().where { Ventas.clienteId eq id }.any()) {
             throw ConflictoException("El cliente tiene ventas asociadas y no se puede eliminar")
         }
         Clientes.deleteWhere { Clientes.id eq id } > 0

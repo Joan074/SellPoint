@@ -1,8 +1,8 @@
 package org.joan.project.db.repositories
 
 import org.joan.project.db.DatabaseFactory.dbQuery
-import org.jetbrains.exposed.sql.*
-import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.v1.core.*
+import org.jetbrains.exposed.v1.jdbc.*
 import org.joan.project.db.Categorias
 import org.joan.project.db.Productos
 import org.joan.project.db.entidades.CategoriaResponse
@@ -14,19 +14,19 @@ class CategoriaRepository {
                 id = row[Categorias.id].value,
                 nombre = row[Categorias.nombre],
                 imagenUrl = row[Categorias.imagenUrl],
-                cantidadProductos = Productos.select { Productos.categoriaId eq row[Categorias.id] }.count()
+                cantidadProductos = Productos.selectAll().where { Productos.categoriaId eq row[Categorias.id] }.count()
             )
         }
     }
 
     suspend fun getById(id: Int): CategoriaResponse? = dbQuery {
-        Categorias.select { Categorias.id eq id }
+        Categorias.selectAll().where { Categorias.id eq id }
             .map { row ->
                 CategoriaResponse(
                     id = row[Categorias.id].value,
                     nombre = row[Categorias.nombre],
                     imagenUrl = row[Categorias.imagenUrl],
-                    cantidadProductos = Productos.select { Productos.categoriaId eq row[Categorias.id] }.count()
+                    cantidadProductos = Productos.selectAll().where { Productos.categoriaId eq row[Categorias.id] }.count()
                 )
             }.singleOrNull()
     }
@@ -51,7 +51,7 @@ class CategoriaRepository {
     }
 
     suspend fun eliminarCategoria(id: Int): Boolean = dbQuery {
-        val productosConCategoria = Productos.select { Productos.categoriaId eq id }.count()
+        val productosConCategoria = Productos.selectAll().where { Productos.categoriaId eq id }.count()
         if (productosConCategoria > 0) return@dbQuery false
         Categorias.deleteWhere { Categorias.id eq id } > 0
     }

@@ -1,8 +1,7 @@
 package org.joan.project.db.repositories
 
-import org.jetbrains.exposed.sql.*
-import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
-import org.jetbrains.exposed.sql.SqlExpressionBuilder.less
+import org.jetbrains.exposed.v1.core.*
+import org.jetbrains.exposed.v1.jdbc.*
 import org.joan.project.db.DatabaseFactory.dbQuery
 import org.joan.project.db.EmpleadoPrincipal
 import org.joan.project.db.Empleados
@@ -33,7 +32,7 @@ class TokenRepository {
     /** Empleado con esa sesión abierta y su rol actual, o null si se cerró, caducó o ya no existe. */
     suspend fun empleadoDe(token: String): EmpleadoPrincipal? = dbQuery {
         Tokens.join(Empleados, JoinType.INNER, Tokens.empleadoId, Empleados.id)
-            .select { (Tokens.token eq hash(token)) and (Tokens.expiracion greaterEq LocalDateTime.now()) }
+            .selectAll().where { (Tokens.token eq hash(token)) and (Tokens.expiracion greaterEq LocalDateTime.now()) }
             .singleOrNull()
             ?.let { EmpleadoPrincipal(it[Empleados.id].value, it[Empleados.usuario], it[Empleados.rol]) }
     }
