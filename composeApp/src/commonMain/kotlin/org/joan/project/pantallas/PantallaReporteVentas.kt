@@ -17,6 +17,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlin.time.Clock
+import kotlin.time.Instant
 import kotlinx.datetime.*
 import org.joan.project.db.entidades.VentaResponse
 import org.joan.project.items.AvisoCarga

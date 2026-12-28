@@ -9,6 +9,7 @@ import com.russhwolf.settings.PreferencesSettings
 import com.russhwolf.settings.Settings
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
+import kotlin.time.Clock
 import kotlinx.datetime.*
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.encodeToString
@@ -260,6 +261,7 @@ class PantallasTest {
 
     @Test
     fun `el reporte se guarda en PDF con y sin ventas`() {
+        pantalla({}) {} // Los dibujos del PDF necesitan Compose iniciado, como en la app con su ventana
         val ahora = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
         val mes = Periodo.de(TipoPeriodo.MES, ahora.date, ahora)
         for (lista in listOf(VENTAS_DEMO, emptyList())) {
@@ -289,7 +291,7 @@ class PantallasTest {
         try {
             for (lista in listOf(ventasDeUnAnio(20), ventasDeUnAnio(1), ventasDeUnAnio(20).take(300), ventasDeUnAnio(5).take(5))) {
                 generarPdfVentas(archivo.path, "Tienda", "Del 1 ene 2026 al 31 dic 2026", lista)
-                val reales = com.lowagie.text.pdf.PdfReader(archivo.path).run { numberOfPages.also { close() } }
+                val reales = com.lowagie.text.pdf.PdfReader(archivo.readBytes()).run { numberOfPages.also { close() } }
                 val avisadas = paginasLista(lista)
                 assertTrue(kotlin.math.abs(reales - avisadas) <= maxOf(1, reales / 7), "avisa de $avisadas y salen $reales")
             }

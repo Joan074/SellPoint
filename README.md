@@ -1,9 +1,9 @@
 # SellPoint TPV
 
 ![Estado](https://img.shields.io/badge/estado-en%20desarrollo-yellow)
-![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF?logo=kotlin&logoColor=white)
-![Compose](https://img.shields.io/badge/Compose%20Multiplatform-Desktop-4285F4?logo=jetpackcompose&logoColor=white)
-![Ktor](https://img.shields.io/badge/Ktor-2.x-E535AB?logo=ktor&logoColor=white)
+![Kotlin](https://img.shields.io/badge/Kotlin-2.5-7F52FF?logo=kotlin&logoColor=white)
+![Compose](https://img.shields.io/badge/Compose%20Multiplatform-1.13-4285F4?logo=jetpackcompose&logoColor=white)
+![Ktor](https://img.shields.io/badge/Ktor-3.x-E535AB?logo=ktor&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791?logo=postgresql&logoColor=white)
 ![Licencia](https://img.shields.io/badge/licencia-MIT-green)
 
@@ -150,7 +150,8 @@ Los sistemas TPV comerciales suelen ser caros, cerrados y difíciles de personal
 
 ```
 SellPoint/
-├── composeApp/     # Cliente de escritorio (Compose Desktop + Android)
+├── composeApp/     # La app: código común, escritorio y Android
+├── androidApp/     # Empaqueta la app para Android
 ├── server/         # API REST (Ktor + Exposed + PostgreSQL)
 └── shared/         # Modelos y entidades compartidos entre módulos
 ```
@@ -207,6 +208,7 @@ Los endpoints siguen una estructura REST estándar bajo autenticación JWT. El b
 git clone https://github.com/Joan074/SellPoint.git
 cd SellPoint
 ./gradlew :composeApp:compileKotlinDesktop   # verificar que compila
+./gradlew :androidApp:assembleDebug            # app de Android (necesita su SDK)
 ```
 
 ### Variables de entorno
@@ -301,7 +303,7 @@ SellPoint/
 │       │   ├── kotlin/.../visual/      # Tema Material3 y generación PDF
 │       │   └── composeResources/       # Fuentes, iconos y recursos
 │       ├── desktopMain/                # Entry point JVM (main.kt)
-│       └── androidMain/                # Entry point Android (futuro)
+│       └── androidMain/                # Lo propio de Android
 │
 ├── server/                             # API REST
 │   └── src/main/kotlin/.../

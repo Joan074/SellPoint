@@ -15,4 +15,4 @@ dependencyResolutionManagement {
     }
 }
 
-include(":server", ":shared", ":composeApp")
+include(":server", ":shared", ":composeApp", ":androidApp")

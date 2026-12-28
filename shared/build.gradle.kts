@@ -8,11 +8,10 @@ kotlin {
     jvmToolchain(17)
 
     sourceSets {
-        val commonMain by getting {
+        getByName("commonMain") {
             dependencies {
                 implementation(libs.kotlinx.serialization.json)
             }
         }
-        val jvmMain by getting
     }
 }
