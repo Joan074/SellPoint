@@ -6,7 +6,7 @@ import io.ktor.server.request.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import io.ktor.utils.io.*
-import io.ktor.utils.io.core.*
+import kotlinx.io.readByteArray
 import org.joan.project.FotosStorage
 import org.joan.project.db.entidades.*
 import org.joan.project.db.repositories.*
@@ -16,7 +16,7 @@ private const val FOTO_MAXIMA = 3 * 1024 * 1024
 
 /** La foto que llega en el cuerpo, sin leer nunca más de lo permitido. */
 private suspend fun ApplicationCall.fotoJpeg(): ByteArray {
-    val bytes = receiveChannel().readRemaining(FOTO_MAXIMA + 1L).readBytes()
+    val bytes = receiveChannel().readBuffer(FOTO_MAXIMA + 1L).readByteArray()
     require(bytes.size <= FOTO_MAXIMA) { "La foto pesa demasiado" }
     require(bytes.size > 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()) {
         "La foto tiene que ser JPG"
