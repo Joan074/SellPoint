@@ -29,6 +29,8 @@ import org.joan.project.db.entidades.VentaResponse
 import org.joan.project.pantallas.cobrar.*
 import org.joan.project.scanner.LectorCodigos
 import org.joan.project.scanner.instanteMs
+import org.joan.project.sinconexion.VentasSinConexion
+import org.joan.project.sinconexion.porEnviar
 import org.joan.project.viewmodel.AuthViewModel
 import org.joan.project.viewmodel.ClienteViewModel
 import org.joan.project.viewmodel.NegocioViewModel
@@ -51,6 +53,7 @@ fun PantallaCobrar(
     ventaViewModel: VentaViewModel = koinInject(),
     negocioViewModel: NegocioViewModel = koinInject(),
     clienteViewModel: ClienteViewModel = koinInject(),
+    cola: VentasSinConexion = koinInject(),
     lector: LectorCodigos = remember { LectorCodigos() },
     onVolverClick: () -> Unit
 ) {
@@ -61,6 +64,9 @@ fun PantallaCobrar(
     val clientes   by clienteViewModel.clientes.collectAsState()
     val token      = authViewModel.token.value
     val negocio    by negocioViewModel.datos.collectAsState()
+
+    val sinConexion by cola.sinConexion.collectAsState()
+    val enviadas   by cola.enviadas.collectAsState()
 
     // Siempre hay al menos un ticket abierto
     val tickets = remember { mutableStateListOf(TicketAbierto()) }
@@ -105,6 +111,14 @@ fun PantallaCobrar(
             if (productos.isEmpty()) productoViewModel.cargarProductos(token)
             if (clientes.isEmpty()) clienteViewModel.cargarClientes(token)
             cargarVentasDeHoy(token)
+        }
+    }
+
+    // Al registrarse ventas pendientes, el stock y las ventas buenos vuelven a ser los del servidor
+    LaunchedEffect(enviadas) {
+        if (enviadas > 0) authViewModel.token.value?.let {
+            productoViewModel.cargarProductos(it)
+            cargarVentasDeHoy(it)
         }
     }
 
@@ -157,13 +171,18 @@ fun PantallaCobrar(
         cobrado.intento = req
         procesando = true
         ventaViewModel.crearVenta(
-            tk, req,
+            tk, req, cobrado.lineas.toList(), cobrado.cliente, emp,
             onSuccess = { ventaResponse -> scope.launch {
                 procesando = false
-                ultimaVentaCompletada = ventaResponse
+                // Reabrir la anula en el servidor, y una venta por enviar todavía no está allí
+                ultimaVentaCompletada = ventaResponse.takeIf { !it.porEnviar }
                 idsReabiertos = emptySet()
-                cargarVentasDeHoy(tk)
-                productoViewModel.cargarProductos(tk) // refresca el stock
+                if (ventaResponse.porEnviar) {
+                    productoViewModel.descontarVendido(ventaResponse)
+                } else {
+                    cargarVentasDeHoy(tk)
+                    productoViewModel.cargarProductos(tk) // refresca el stock
+                }
                 // Cierra el ticket cobrado y deja siempre al menos uno abierto
                 val idx = tickets.indexOf(cobrado)
                 tickets.remove(cobrado)
@@ -385,7 +404,8 @@ fun PantallaCobrar(
                             onFocoBuscador = { enBuscador = it },
                             categoria = categoria,
                             onCategoria = { categoria = it },
-                            errorCarga = errorProductos ?: errorVentas,
+                            // Sin conexión ya lo dice el aviso de arriba, y se puede seguir vendiendo
+                            errorCarga = (errorProductos ?: errorVentas).takeUnless { sinConexion && productos.isNotEmpty() },
                             onReintentar = {
                                 token?.let {
                                     productoViewModel.cargarProductos(it)

@@ -16,21 +16,28 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.joan.project.db.entidades.*
 import org.joan.project.items.AvisoCarga
+import org.joan.project.items.cuantasVentas
 import org.joan.project.pantallas.cobrar.importeEditable
 import org.joan.project.pantallas.cobrar.money
 import org.joan.project.pantallas.productos.leerPrecio
 import org.joan.project.pantallas.reportes.*
+import org.joan.project.sinconexion.VentasSinConexion
 import org.joan.project.viewmodel.CajaViewModel
 import org.joan.project.visual.pdfDisponible
+import org.koin.compose.koinInject
 import java.util.UUID
 
 /** A la izquierda lo que debería haber en el cajón y a la derecha lo que hay. */
 @Composable
 internal fun CerrarCaja(
     token: String, caja: CajaViewModel, intento: Int, ancha: Boolean, margen: Dp,
-    onReintentar: () -> Unit, onPdf: (CierreCajaResponse) -> Unit
+    onReintentar: () -> Unit, onPdf: (CierreCajaResponse) -> Unit, cola: VentasSinConexion = koinInject()
 ) {
     val scope = rememberCoroutineScope()
+    val pendientes by cola.pendientes.collectAsState()
+    val enviadas by cola.enviadas.collectAsState()
+    val porEnviar = pendientes.count { it.rechazo == null }
+    val porRevisar = pendientes.filter { it.rechazo != null }
     var resumen by remember { mutableStateOf<ResumenCajaResponse?>(null) }
     var errorCarga by remember { mutableStateOf<String?>(null) }
     var errorCierre by remember { mutableStateOf<String?>(null) }
@@ -60,7 +67,7 @@ internal fun CerrarCaja(
             errorCarga = "No se ha podido consultar la caja. ${e.message.orEmpty()}".trim()
         }
     }
-    LaunchedEffect(token, intento) { cargar() }
+    LaunchedEffect(token, intento, enviadas) { cargar() }
 
     val r = resumen
     if (r == null) {
@@ -77,7 +84,7 @@ internal fun CerrarCaja(
     val dejaDeMas = hay != null && siguiente != null && siguiente > hay
 
     fun cerrar() {
-        if (ocupado || fondo == null || hay == null || siguiente == null) return
+        if (ocupado || porEnviar > 0 || fondo == null || hay == null || siguiente == null) return
         val request = CierreCajaRequest(fondo, hay, nota.ifBlank { null }, siguiente, r.marca)
         ocupado = true
         errorCierre = null
@@ -179,9 +186,17 @@ internal fun CerrarCaja(
                 if (hay != null && siguiente != null && !dejaDeMas) Fila("A retirar", money(restar(hay, siguiente)), destacada = true)
                 OutlinedTextField(nota, { nota = it.take(500) }, Modifier.fillMaxWidth(), label = { Text("Nota (opcional)") }, singleLine = true)
                 errorCierre?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (porEnviar > 0) Text(
+                    "Hay ${cuantasVentas(porEnviar)} por enviar. Podrás cerrar la caja en cuanto se envíen, para que cuadre.",
+                    color = MaterialTheme.colorScheme.error
+                )
+                if (porRevisar.isNotEmpty()) Text(
+                    "Hay ${cuantasVentas(porRevisar.size)} por revisar (${money(porRevisar.sumOf { it.venta.total })}) que no entran en este cierre.",
+                    color = MaterialTheme.colorScheme.error
+                )
                 Button(
                     onClick = { confirmando = true }, modifier = Modifier.fillMaxWidth().height(52.dp), shape = MaterialTheme.shapes.small,
-                    enabled = !ocupado && fondo != null && hay != null && siguiente != null && !dejaDeMas
+                    enabled = !ocupado && porEnviar == 0 && fondo != null && hay != null && siguiente != null && !dejaDeMas
                 ) { Text(if (ocupado) "Cerrando…" else "Cerrar caja") }
             }
         }

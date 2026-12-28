@@ -18,6 +18,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.joan.project.db.entidades.VentaResponse
+import org.joan.project.sinconexion.porEnviar
 import org.joan.project.viewmodel.DatosNegocio
 import org.joan.project.visual.abrirArchivoConViewer
 import org.joan.project.visual.generarTicketPDF
@@ -76,6 +77,15 @@ internal fun VentaCompletadaDialog(
                     Text(
                         desgloseCambio(cambio!!),
                         style = MaterialTheme.typography.bodyLarge,
+                        color = colores.onSurfaceVariant
+                    )
+                }
+
+                if (venta.porEnviar) {
+                    Text(
+                        "Guardada en este aparato. Se enviará sola al volver la conexión.",
+                        Modifier.padding(top = 8.dp),
+                        style = MaterialTheme.typography.bodyMedium,
                         color = colores.onSurfaceVariant
                     )
                 }

@@ -13,6 +13,8 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.datetime.*
 import org.joan.project.db.entidades.*
 import org.joan.project.service.VentaService
+import org.joan.project.sinconexion.VentasSinConexion
+import org.joan.project.sinconexion.ventaLocal
 
 /** Trozos seguidos de un mes como mucho que cubren de [desde] a [hasta], sin huecos ni días repetidos. */
 internal fun porMeses(desde: LocalDate, hasta: LocalDate): List<Pair<LocalDate, LocalDate>> =
@@ -23,7 +25,8 @@ internal fun porMeses(desde: LocalDate, hasta: LocalDate): List<Pair<LocalDate, 
         .toList()
 
 class VentaViewModel(
-    private val ventaService: VentaService
+    private val ventaService: VentaService,
+    private val sinConexion: VentasSinConexion
 ) {
     private val scope = CoroutineScope(Dispatchers.Default)
 
@@ -93,45 +96,21 @@ class VentaViewModel(
     private fun LocalDate.inicio() = LocalDateTime(this, LocalTime(0, 0, 0)).toString()
     private fun LocalDate.final() = LocalDateTime(this, LocalTime(23, 59, 59, 999_999_000)).toString()
 
+    /** Si no hay conexión la venta se guarda en el aparato y también acaba en [onSuccess]. */
     fun crearVenta(
         token: String,
         ventaRequest: VentaRequest,
+        lineas: List<LineaVenta>,
+        cliente: ClienteResponse?,
+        empleado: EmpleadoResponse,
         onSuccess: (VentaResponse) -> Unit,
         onError: (String) -> Unit
     ) {
         if (token == DEMO_TOKEN) {
-            val items = ventaRequest.items.mapNotNull { req ->
-                val prod = PRODUCTOS_DEMO.find { it.id == req.productoId } ?: return@mapNotNull null
-                val precio = req.precioEspecial ?: prod.precio
-                ItemVentaResponse(
-                    productoId     = prod.id,
-                    codigoBarras   = prod.codigoBarras ?: "",
-                    nombre         = prod.nombre,
-                    cantidad       = req.cantidad,
-                    precioUnitario = precio,
-                    descuento      = 0.0,
-                    subtotal       = precio * req.cantidad,
-                    ivaPorcentaje  = prod.ivaPorcentaje
-                )
-            }
-            val calculo  = calcularVenta(items, ventaRequest.descuento)
-            val now      = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
-            val dateTag  = now.date.toString().replace("-", "")
-            val demo = VentaResponse(
-                id           = (System.currentTimeMillis() % 100000).toInt(),
-                cliente      = CLIENTES_DEMO.find { it.id == ventaRequest.clienteId }
-                    ?.let { ClienteSimpleResponse(it.id, it.nombre) },
-                empleado     = EmpleadoSimpleResponse(0, "Demo"),
-                fecha        = now.toString(),
-                subtotal     = CalculoVenta.aEuros(calculo.base),
-                iva          = CalculoVenta.aEuros(calculo.iva),
-                total        = CalculoVenta.aEuros(calculo.total),
-                estado       = "COMPLETADA",
-                metodoPago   = ventaRequest.metodoPago,
-                items        = items,
-                numeroTicket = "T-$dateTag-${(System.currentTimeMillis() % 9000 + 1000).toInt()}",
-                descuento    = CalculoVenta.aEuros(calculo.descuento),
-                desgloseIva  = calculo.desglose
+            val ahora = System.currentTimeMillis()
+            val dia = Clock.System.todayIn(TimeZone.currentSystemDefault()).toString().replace("-", "")
+            val demo = ventaLocal(
+                (ahora % 100000).toInt(), "T-$dia-${ahora % 9000 + 1000}", ventaRequest, lineas, cliente, empleado
             )
             ventasDemo.value += demo
             onSuccess(demo)
@@ -139,7 +118,7 @@ class VentaViewModel(
         }
         scope.launch {
             try {
-                val nuevaVenta = ventaService.crearVenta(token, ventaRequest)
+                val nuevaVenta = sinConexion.vender(token, ventaRequest, lineas, cliente, empleado)
                 _ventas.value = _ventas.value + listOf(nuevaVenta)
                 onSuccess(nuevaVenta)
             } catch (e: Exception) {

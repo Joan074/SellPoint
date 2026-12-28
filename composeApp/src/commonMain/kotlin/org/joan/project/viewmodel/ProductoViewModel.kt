@@ -11,6 +11,7 @@ import org.joan.project.db.entidades.CalculoVenta
 import org.joan.project.db.entidades.CambioProductosRequest
 import org.joan.project.db.entidades.ProductoRequest
 import org.joan.project.db.entidades.ProductoResponse
+import org.joan.project.db.entidades.VentaResponse
 import org.joan.project.service.ProductoService
 
 private const val SIN_DEMO = "Esta función no está disponible en el modo demo."
@@ -45,6 +46,12 @@ class ProductoViewModel(private val productoService: ProductoService) {
                 _cargando.value = false
             }
         }
+    }
+
+    /** Resta aquí lo vendido sin conexión; al volver, el stock bueno es el del servidor. */
+    fun descontarVendido(venta: VentaResponse) {
+        val vendido = venta.items.associate { it.productoId to it.cantidad }
+        _productos.update { lista -> lista.map { p -> vendido[p.id]?.let { p.copy(stock = p.stock - it) } ?: p } }
     }
 
     /** Los cambios rápidos se envían de uno en uno y en orden, para que el último escrito sea el que quede. */

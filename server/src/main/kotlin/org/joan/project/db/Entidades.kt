@@ -63,6 +63,17 @@ object Ventas : IntIdTable("ventas") {
     val numeroTicket = varchar("numero_ticket", 50).nullable()
     val fechaAnulacion = datetime("fecha_anulacion").nullable()
     val claveIdempotencia = varchar("clave_idempotencia", 64).nullable().uniqueIndex()
+    /** Cuándo cuenta para la caja, si no es en [fecha]: la venta sin conexión que llegó con su caja ya cerrada. */
+    val fechaCaja = datetime("fecha_caja").nullable()
+}
+
+/** Ordenadores y móviles que venden, cada uno con su serie de tickets para cuando no hay conexión. */
+object Aparatos : IntIdTable("aparatos") {
+    val clave = varchar("clave", 64).uniqueIndex()
+    val tipo = varchar("tipo", 1)
+    val numero = integer("numero")
+
+    init { uniqueIndex(tipo, numero) }
 }
 
 object DetalleVenta : Table() {

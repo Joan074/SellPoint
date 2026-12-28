@@ -8,9 +8,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import org.joan.project.db.entidades.EmpleadoResponse
+import org.joan.project.items.AvisoVentasPendientes
 import org.joan.project.pantallas.*
 import org.joan.project.pantallas.productos.EstadoProductos
+import org.joan.project.sinconexion.VentasSinConexion
 import org.joan.project.viewmodel.AuthViewModel
 import org.joan.project.viewmodel.CategoriaViewModel
 import org.joan.project.viewmodel.ClienteViewModel
@@ -31,6 +35,24 @@ fun AppPrincipal(
     val categoriaViewModel: CategoriaViewModel = koinInject()
     val negocioViewModel: NegocioViewModel = koinInject()
     val clienteViewModel: ClienteViewModel = koinInject()
+
+    val cola: VentasSinConexion = koinInject()
+    val token by authViewModel.token.collectAsState()
+
+    // Mientras haya sesión, lo pendiente se va enviando solo esté en la pantalla que esté
+    LaunchedEffect(token) {
+        val sesion = token ?: return@LaunchedEffect
+        while (true) {
+            try {
+                cola.enviar(sesion)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                e.printStackTrace() // p. ej. el disco; lo guardado sigue ahí para el próximo intento
+            }
+            delay(15_000)
+        }
+    }
 
     var pantalla by remember { mutableStateOf<Pantalla>(Pantalla.Inicio) }
     val estadoProductos = remember { EstadoProductos() }
@@ -62,7 +84,9 @@ fun AppPrincipal(
                 .fillMaxSize()
         ) {
 
-            Crossfade(targetState = pantalla, label = "PantallaTransition") { actual ->
+            Column(Modifier.fillMaxSize()) {
+            AvisoVentasPendientes(cola, token)
+            Crossfade(targetState = pantalla, modifier = Modifier.weight(1f), label = "PantallaTransition") { actual ->
                 when (actual) {
                     Pantalla.Login -> PantallaLogin(
                         onLoginSuccess = { pantalla = Pantalla.Inicio }
@@ -131,6 +155,7 @@ fun AppPrincipal(
                         onVolverClick = { pantalla = Pantalla.Inicio }
                     )
                 }
+            }
             }
         }
     }

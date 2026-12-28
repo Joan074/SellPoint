@@ -10,6 +10,7 @@ import org.jetbrains.exposed.sql.transactions.transaction
 import org.joan.project.db.Ventas
 import org.joan.project.db.entidades.*
 import org.junit.Test
+import java.time.LocalDateTime
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 
@@ -70,6 +71,92 @@ class VentaTest {
         assertEquals(primera.id, segunda.id)
         assertEquals(9, admin.stock(p.id))
         assertNotEquals(primera.id, admin.vender(p to 1, clave = "otra").body<VentaResponse>().id)
+    }
+
+    private suspend fun Sesion.serie(clave: String, tipo: String = "C") =
+        post("/ventas/aparato", AparatoRequest(clave, tipo)).body<AparatoResponse>().serie
+
+    private fun diferida(
+        p: ProductoResponse, aparato: String, ticket: String, clave: String,
+        fecha: LocalDateTime = LocalDateTime.now(), empleadoId: Int? = null, clienteId: Int? = null
+    ) = VentaRequest(
+        clienteId = clienteId, empleadoId = empleadoId, items = listOf(ItemVentaRequest(p.id, 2)), metodoPago = "EFECTIVO",
+        claveIdempotencia = clave,
+        sinConexion = VentaSinConexion(aparato, ticket, fecha.toString(), listOf(PrecioCobrado(p.id, p.precio, p.ivaPorcentaje)))
+    )
+
+    @Test
+    fun `cada aparato tiene su serie y no cambia`() = conServidor {
+        val (a, b) = List(2) { unico("aparato-de-prueba-largo") }
+        val serie = admin.serie(a)
+        assertEquals(serie, admin.serie(a))
+        assertNotEquals(serie, admin.serie(b))
+        assertEquals('M', admin.serie(unico("movil-de-prueba-largo"), "M").first())
+    }
+
+    @Test
+    fun `una venta sin conexion conserva precio, hora, ticket y empleado`() = conServidor {
+        val aparato = unico("aparato-de-prueba-largo")
+        val serie = admin.serie(aparato)
+        val p = admin.crearProducto(3.0, stock = 1)
+        val cajero = nuevoCajero()
+        val yo = cajero.get("/empleados/yo").body<EmpleadoResponse>()
+        val hora = LocalDateTime.now().minusHours(1).withNano(0)
+        admin.put("/producto/${p.id}", ProductoRequest(p.nombre, 9.0, 1, p.categoria.id, p.proveedor.id))
+        admin.delete("/producto/${p.id}")
+
+        val peticion = diferida(p, aparato, "$serie-000001", unico("k"), hora, yo.id, clienteId = 999_999)
+        val r = admin.post("/ventas", peticion)
+        assertEquals(HttpStatusCode.Created, r.status)
+        val venta = r.body<VentaResponse>()
+        assertEquals(6.0, venta.total)
+        assertEquals("$serie-000001", venta.numeroTicket)
+        assertEquals(hora, LocalDateTime.parse(venta.fecha))
+        assertEquals(yo.id, venta.empleado.id)
+        assertEquals(null, venta.cliente)
+        assertEquals(venta.id, admin.post("/ventas", peticion).body<VentaResponse>().id, "reenviarla no la duplica")
+    }
+
+    @Test
+    fun `si la primera respuesta se perdio, la venta se queda con el ticket del cliente`() = conServidor {
+        val aparato = unico("aparato-de-prueba-largo")
+        val serie = admin.serie(aparato)
+        val p = admin.crearProducto(3.0, stock = 10)
+        val clave = unico("k")
+        val primera = admin.vender(p to 2, clave = clave).body<VentaResponse>()
+        val segunda = admin.post("/ventas", diferida(p, aparato, "$serie-000001", clave)).body<VentaResponse>()
+        assertEquals(primera.id, segunda.id)
+        assertEquals("$serie-000001", segunda.numeroTicket)
+        assertEquals(8, admin.stock(p.id))
+    }
+
+    @Test
+    fun `no acepta tickets repetidos ni de otra serie`() = conServidor {
+        val aparato = unico("aparato-de-prueba-largo")
+        val serie = admin.serie(aparato)
+        val p = admin.crearProducto(3.0, stock = 10)
+        assertEquals(HttpStatusCode.Created, admin.post("/ventas", diferida(p, aparato, "$serie-000001", unico("k"))).status)
+        assertEquals(HttpStatusCode.Conflict, admin.post("/ventas", diferida(p, aparato, "$serie-000001", unico("k"))).status)
+        assertEquals(HttpStatusCode.BadRequest, admin.post("/ventas", diferida(p, aparato, "Z9-000002", unico("k"))).status)
+        assertEquals(HttpStatusCode.Conflict, admin.post("/ventas", diferida(p, "desconocido-largo", "$serie-000002", unico("k"))).status)
+        assertEquals(8, admin.stock(p.id))
+    }
+
+    @Test
+    fun `la venta que llega con su caja ya cerrada cuenta en la siguiente, una sola vez`() = conServidor {
+        suspend fun caja() = admin.get("/caja/actual").body<ResumenCajaResponse>()
+        suspend fun cerrar() = assertEquals(HttpStatusCode.Created, admin.post("/caja/cierres", CierreCajaRequest(0.0, 0.0)).status)
+        val aparato = unico("aparato-de-prueba-largo")
+        val serie = admin.serie(aparato)
+        val p = admin.crearProducto(3.0)
+        val antes = LocalDateTime.now()
+        cerrar()
+        admin.post("/ventas", diferida(p, aparato, "$serie-000001", unico("k"), antes))
+        assertEquals(6.0, caja().efectivo)
+        admin.post("/ventas", diferida(p, aparato, "$serie-000002", unico("k")))
+        assertEquals(12.0, caja().efectivo)
+        cerrar()
+        assertEquals(0.0, caja().efectivo)
     }
 
     @Test

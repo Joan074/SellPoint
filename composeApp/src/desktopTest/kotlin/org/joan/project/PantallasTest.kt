@@ -1,15 +1,20 @@
 package org.joan.project
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.*
 import com.russhwolf.settings.PreferencesSettings
 import com.russhwolf.settings.Settings
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.runBlocking
 import kotlinx.datetime.*
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.joan.project.db.entidades.*
+import org.joan.project.items.AvisoVentasPendientes
 import org.joan.project.pantallas.*
 import org.joan.project.pantallas.Pantalla
 import org.joan.project.pantallas.productos.*
@@ -23,6 +28,9 @@ import org.joan.project.visual.generarPdfCierre
 import org.joan.project.visual.generarPdfCierres
 import org.joan.project.visual.generarPdfReporte
 import org.joan.project.visual.generarPdfVentas
+import org.joan.project.sinconexion.AlmacenVentas
+import org.joan.project.sinconexion.VentasSinConexion
+import kotlin.io.path.createTempDirectory
 import org.koin.core.context.startKoin
 import org.koin.dsl.module
 import java.net.InetSocketAddress
@@ -30,7 +38,7 @@ import java.util.prefs.AbstractPreferences
 import kotlin.test.*
 
 /** Preferencias en memoria: las pruebas no tocan la sesión ni los ajustes guardados en el equipo. */
-private class PreferenciasEnMemoria : AbstractPreferences(null, "") {
+internal class PreferenciasEnMemoria : AbstractPreferences(null, "") {
     private val datos = mutableMapOf<String, String>()
     override fun putSpi(key: String, value: String) { datos[key] = value }
     override fun getSpi(key: String): String? = datos[key]
@@ -54,7 +62,10 @@ class PantallasTest {
     private companion object {
         // Uno para todas las pruebas: Compose recuerda el primer Koin que encuentra
         val koin = startKoin {
-            modules(module { single<Settings> { PreferencesSettings(PreferenciasEnMemoria()) } }, appModule)
+            modules(module {
+                single<Settings> { PreferencesSettings(PreferenciasEnMemoria()) }
+                single { AlmacenVentas(createTempDirectory("sellpoint").toFile(), "C", ::reemplazarArchivo) }
+            }, appModule)
         }.koin
     }
 
@@ -541,6 +552,91 @@ class PantallasTest {
     private val recibido = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
 
     /** Servidor mínimo para provocar fallos: [responder] da el estado y el cuerpo de cada ruta. */
+    /** Lo que contesta el servidor al registrar una venta de [producto]. */
+    private fun ventaRegistrada(id: Int, producto: ProductoResponse) = Json.encodeToString(
+        VENTAS_DEMO.first { !it.anulada }.copy(id = id, total = producto.precio)
+    )
+
+    @Test
+    fun `sin conexion se cobra, se guarda y se envia sola al volver`() {
+        var caido = false
+        val cola: VentasSinConexion = koin.get()
+        conServidorFalso({ ruta ->
+            when {
+                ruta == "/auth/login" -> loginDeAna
+                ruta == "/ventas/aparato" -> 200 to """{"serie":"C1"}"""
+                caido -> 502 to "Bad Gateway"
+                ruta == "/producto" -> 200 to Json.encodeToString(PRODUCTOS_DEMO)
+                ruta == "/caja/actual" -> 200 to """{"desde":"2026-01-01T08:00","hasta":"2026-01-01T09:00","numeroVentas":0,"efectivo":0.0,"tarjeta":0.0,"bizum":0.0,"anulado":0.0,"devuelto":0.0,"fondoAnterior":50.0}"""
+                else -> 200 to "[]"
+            }
+        }) {
+            runBlocking { cola.enviar("token-ana") }
+            val p = PRODUCTOS_DEMO.first()
+            pantalla({ Column { AvisoVentasPendientes(cola, "token-ana"); PantallaCobrar(onVolverClick = {}) } }) {
+                koin.get<ProductoViewModel>().cargarProductos("token-ana")
+                esperar(hasText(p.nombre))
+                Thread.sleep(200)
+                caido = true
+                pulsar(onAllNodesWithText(p.nombre).onFirst())
+                onNodeWithText("Finalizar venta").performClick()
+                esperar(hasText("Venta completada"))
+                onNodeWithText("C1-000001").assertExists()
+                onNodeWithText("Guardada en este aparato", substring = true).assertExists()
+                captura("sin-conexion-completada")
+                pulsar(onNodeWithText("Siguiente venta"))
+                esperar(hasText("Sin conexión · 1 venta por enviar"))
+                assertEquals(p.stock - 1, koin.get<ProductoViewModel>().productos.value.first { it.id == p.id }.stock)
+                captura("sin-conexion-aviso")
+                pulsar(onNodeWithText("Ver"))
+                esperar(hasText("Ventas por enviar"))
+                captura("sin-conexion-lista")
+            }
+            caido = false
+            pantalla({ PantallaCierreCaja(onVolverClick = {}) }) {
+                esperar(hasText("Hay 1 venta por enviar", substring = true))
+                onNode(hasSetTextAction() and hasText("Efectivo contado")).performTextReplacement("50")
+                mainClock.advanceTimeBy(300)
+                onAllNodesWithText("Cerrar caja").filterToOne(hasClickAction() and !isSelectable()).assertIsNotEnabled()
+                captura("sin-conexion-cierre")
+            }
+            // El servidor contesta algo que no es una venta: no se puede dar por enviada
+            runBlocking { cola.enviar("token-ana") }
+            assertEquals(1, cola.pendientes.value.size)
+            assertEquals(true, recibido.last { it.first == "/ventas" }.second.contains("\"numeroTicket\":\"C1-000001\""))
+        }
+        var vuelve = false
+        conServidorFalso({ ruta ->
+            when {
+                ruta == "/auth/login" -> loginDeAna
+                ruta == "/ventas" && vuelve -> 201 to ventaRegistrada(9, PRODUCTOS_DEMO.first())
+                ruta == "/ventas" -> 502 to "Bad Gateway"
+                else -> 200 to "[]"
+            }
+        }) {
+            // Con la app abierta en cualquier pantalla y sin tocar nada
+            pantalla({ AppPrincipal(auth.currentUser.value!!, onLogout = {}) }) {
+                esperar(hasText("Sin conexión · 1 venta por enviar"))
+                vuelve = true
+                repeat(100) {
+                    if (cola.pendientes.value.isNotEmpty()) { mainClock.advanceTimeBy(1000); Thread.sleep(20) }
+                }
+                mainClock.advanceTimeBy(300)
+                onNodeWithText("por enviar", substring = true).assertDoesNotExist()
+            }
+            assertEquals(emptyList(), cola.pendientes.value)
+            assertEquals(false, cola.sinConexion.value)
+        }
+    }
+
+    private fun ComposeUiTest.captura(nombre: String) {
+        val carpeta = System.getenv("CAPTURAS") ?: return
+        onAllNodes(isRoot()).fetchSemanticsNodes().indices.forEach { i ->
+            val imagen = org.jetbrains.skia.Image.makeFromBitmap(onAllNodes(isRoot())[i].captureToImage().asSkiaBitmap())
+            java.io.File(carpeta, "$nombre-$i.png").writeBytes(imagen.encodeToData()!!.bytes)
+        }
+    }
+
     private fun conServidorFalso(responder: (String) -> Pair<Int, String>, prueba: () -> Unit) {
         val servidor = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         servidor.createContext("/") { peticion ->

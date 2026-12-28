@@ -18,9 +18,10 @@ class ProductoRepository {
             .map { toProductoResponse(it) }
     }
 
-    suspend fun getById(id: Int): ProductoResponse? = dbQuery {
+    suspend fun getById(id: Int, tambienRetirados: Boolean = false): ProductoResponse? = dbQuery {
         (Productos.innerJoin(Categorias).innerJoin(Proveedores))
-            .select { (Productos.id eq id) and (Productos.activo eq true) } // También filtrar activo
+            .select { Productos.id eq id }
+            .apply { if (!tambienRetirados) andWhere { Productos.activo eq true } }
             .map { toProductoResponse(it) }
             .singleOrNull()
     }

@@ -74,8 +74,29 @@ data class VentaRequest(
     val items: List<ItemVentaRequest>,
     val metodoPago: String,
     val descuento: Double = 0.0,
-    val claveIdempotencia: String? = null // Reintentar con la misma clave no duplica la venta
+    val claveIdempotencia: String? = null, // Reintentar con la misma clave no duplica la venta
+    val sinConexion: VentaSinConexion? = null
 )
+
+/** Lo que ya se le dio al cliente en una venta hecha sin servidor: al registrarla después no puede cambiar. */
+@Serializable
+data class VentaSinConexion(
+    val aparato: String,
+    val numeroTicket: String,
+    /** Hora local de la tienda, en formato ISO. */
+    val fecha: String,
+    val precios: List<PrecioCobrado>
+)
+
+@Serializable
+data class PrecioCobrado(val productoId: Int, val precio: Double, val ivaPorcentaje: Double)
+
+/** Pide la serie de tickets de este aparato. [clave] lo identifica siempre; [tipo] es C (ordenador) o M (móvil). */
+@Serializable
+data class AparatoRequest(val clave: String, val tipo: String)
+
+@Serializable
+data class AparatoResponse(val serie: String)
 
 @Serializable
 data class ItemVentaRequest(

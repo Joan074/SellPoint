@@ -55,7 +55,8 @@ class CajaRepository {
         // Una venta anulada entró en caja y luego salió. Las anuladas antes de guardar la fecha
         // de anulación no se pueden situar, así que se dejan fuera.
         val ventas = Ventas.select {
-            (Ventas.fecha greater desde) and (Ventas.fecha lessEq hasta) and
+            (((Ventas.fechaCaja.isNull()) and (Ventas.fecha greater desde) and (Ventas.fecha lessEq hasta)) or
+                ((Ventas.fechaCaja greater desde) and (Ventas.fechaCaja lessEq hasta))) and
                 ((Ventas.estado neq ESTADO_ANULADA) or Ventas.fechaAnulacion.isNotNull())
         }.toList()
         val anuladas = Ventas.select {

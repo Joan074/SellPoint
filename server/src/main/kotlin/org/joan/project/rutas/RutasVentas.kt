@@ -5,6 +5,7 @@ import io.ktor.server.application.*
 import io.ktor.server.request.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
+import org.joan.project.db.entidades.AparatoRequest
 import org.joan.project.db.entidades.CierreCajaRequest
 import org.joan.project.db.entidades.DevolucionRequest
 import org.joan.project.db.entidades.MovimientoCajaRequest
@@ -53,6 +54,9 @@ fun Route.rutasVentas(ventaRepo: VentaRepository) = route("/ventas") {
     post {
         val venta = ventaRepo.crearVenta(call.receive<VentaRequest>(), call.empleado())
         call.respond(HttpStatusCode.Created, venta)
+    }
+    post("/aparato") {
+        call.respond(ventaRepo.registrarAparato(call.receive<AparatoRequest>()))
     }
     put("/{id}/anular") {
         call.respond(ventaRepo.anularVenta(call.idParam(), call.empleado()))

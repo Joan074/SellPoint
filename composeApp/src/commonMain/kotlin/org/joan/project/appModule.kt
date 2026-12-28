@@ -11,6 +11,7 @@ import io.ktor.serialization.kotlinx.json.*
 import kotlinx.serialization.json.Json
 import org.joan.project.db.entidades.ErrorResponse
 import org.joan.project.service.*
+import org.joan.project.sinconexion.VentasSinConexion
 import org.joan.project.util.ServerConfig
 import org.joan.project.viewmodel.*
 import org.joan.project.viewmodel.NegocioViewModel
@@ -69,7 +70,7 @@ val appModule = module {
                         }
                     }
                     val mensaje = runCatching { respuesta.body<ErrorResponse>().mensaje }.getOrNull()
-                    throw ApiException(respuesta.status.value, mensaje ?: "Error del servidor (${respuesta.status.value})")
+                    throw ApiException(respuesta.status.value, mensaje ?: "Error del servidor (${respuesta.status.value})", delServidor = mensaje != null)
                 }
             }
         }
@@ -86,7 +87,8 @@ val appModule = module {
     single { ProductoViewModel(get()) }
 
     single { VentaService(get(), get()) }
-    single { VentaViewModel(get()) }
+    single { VentasSinConexion(get(), get()) }
+    single { VentaViewModel(get(), get()) }
 
     single { ProveedorService(get(), get()) }
     single { ProveedorViewModel(get()) }

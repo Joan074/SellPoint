@@ -7,6 +7,8 @@ import org.joan.project.db.entidades.*
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.format.DateTimeParseException
+import org.slf4j.LoggerFactory
 
 const val ESTADO_COMPLETADA = "COMPLETADA"
 const val ESTADO_ANULADA = "ANULADA"
@@ -14,6 +16,8 @@ val METODOS_PAGO = setOf("EFECTIVO", "TARJETA", "BIZUM")
 
 internal fun Long.aDecimal(): BigDecimal = BigDecimal.valueOf(this, 2)
 internal fun BigDecimal.aCentimos(): Long = movePointRight(2).toLong()
+
+private val log = LoggerFactory.getLogger(VentaRepository::class.java)
 
 class VentaRepository(
     private val productoRepository: ProductoRepository,
@@ -26,24 +30,38 @@ class VentaRepository(
         request.claveIdempotencia?.let { clave ->
             require(clave.length <= 64) { "Clave de idempotencia demasiado larga" }
             Ventas.select { Ventas.claveIdempotencia eq clave }.singleOrNull()
-                ?.let { return@dbQuery construirVentas(listOf(it)).single() }
+                ?.let { previa ->
+                    // Se guardó, pero la respuesta no llegó y el cliente se fue con el ticket del aparato
+                    request.sinConexion?.let { ponerNumeroDelAparato(previa, it) }
+                    return@dbQuery buscar(previa[Ventas.id].value)!!
+                }
+        }
+        val diferida = request.sinConexion
+        diferida?.let {
+            requireNotNull(request.claveIdempotencia) { "Falta la clave de la venta" }
+            comprobarNumero(it)
         }
 
         val items = validarItems(request, empleado)
         val metodo = request.metodoPago.uppercase()
         require(metodo in METODOS_PAGO) { "Método de pago no válido: ${request.metodoPago}" }
-        request.clienteId?.let {
-            requireNotNull(clienteRepository.getById(it)) { "Cliente no encontrado" }
-        }
+        // Una venta diferida ya está cobrada: lo que se haya borrado mientras tanto no puede impedir registrarla
+        val cliente = request.clienteId?.let { clienteRepository.getById(it) }
+        require(cliente != null || request.clienteId == null || diferida != null) { "Cliente no encontrado" }
+        val vendedor = request.empleadoId?.takeIf { id ->
+            diferida != null && Empleados.select { Empleados.id eq id }.any()
+        } ?: empleado.id
 
         val productos = items.associate { item ->
-            item.productoId to requireNotNull(productoRepository.getById(item.productoId)) {
+            item.productoId to requireNotNull(productoRepository.getById(item.productoId, tambienRetirados = diferida != null)) {
                 "Producto ${item.productoId} no encontrado"
             }
         }
+        val cobrados = diferida?.precios?.associateBy { it.productoId }
         val lineas = items.map { item ->
             val producto = productos.getValue(item.productoId)
-            CalculoVenta.Linea(item.precioEspecial ?: producto.precio, item.cantidad, producto.ivaPorcentaje)
+            if (cobrados != null) lineaCobrada(cobrados[item.productoId], item, producto, vendedor)
+            else CalculoVenta.Linea(item.precioEspecial ?: producto.precio, item.cantidad, producto.ivaPorcentaje)
         }
 
         require(request.descuento.isFinite() && request.descuento >= 0) { "El descuento no puede ser negativo" }
@@ -53,10 +71,16 @@ class VentaRepository(
         }
 
         val ahora = LocalDateTime.now()
+        val hecha = diferida?.let { momento(it.fecha, ahora) } ?: ahora
+        val cajaCerradaHasta = if (diferida == null) null else CierresCaja.selectAll()
+            .orderBy(CierresCaja.id, SortOrder.DESC).limit(1).firstOrNull()?.get(CierresCaja.hasta)
+        // Sin ningún cierre todavía, la caja abierta empieza hoy
+        val fueraDeCaja = diferida != null && hecha <= (cajaCerradaHasta ?: ahora.toLocalDate().atStartOfDay())
         val ventaId = Ventas.insertAndGetId {
-            it[clienteId] = request.clienteId
-            it[empleadoId] = empleado.id
-            it[fecha] = ahora
+            it[clienteId] = cliente?.id
+            it[empleadoId] = vendedor
+            it[fecha] = hecha
+            if (fueraDeCaja) it[fechaCaja] = ahora
             it[subtotal] = calculo.base.aDecimal()
             it[iva] = calculo.iva.aDecimal()
             it[total] = calculo.total.aDecimal()
@@ -66,7 +90,7 @@ class VentaRepository(
             it[claveIdempotencia] = request.claveIdempotencia
         }.value
         Ventas.update({ Ventas.id eq ventaId }) {
-            it[numeroTicket] = "T-$ventaId-${ahora.year}"
+            it[numeroTicket] = diferida?.numeroTicket ?: "T-$ventaId-${ahora.year}"
         }
 
         items.forEachIndexed { i, item ->
@@ -86,6 +110,66 @@ class VentaRepository(
         }
 
         buscar(ventaId)!!
+    }
+
+    /** La serie de tickets del aparato; siempre la misma para la misma clave. */
+    suspend fun registrarAparato(request: AparatoRequest): AparatoResponse = dbQuery {
+        require(request.clave.length in 16..64) { "Clave de aparato no válida" }
+        require(request.tipo in setOf("C", "M")) { "Tipo de aparato no válido" }
+        val previo = Aparatos.select { Aparatos.clave eq request.clave }.singleOrNull()
+        if (previo != null) return@dbQuery AparatoResponse(previo.serie())
+        val siguiente = (Aparatos.select { Aparatos.tipo eq request.tipo }.maxOfOrNull { it[Aparatos.numero] } ?: 0) + 1
+        Aparatos.insert {
+            it[clave] = request.clave
+            it[tipo] = request.tipo
+            it[numero] = siguiente
+        }
+        AparatoResponse("${request.tipo}$siguiente")
+    }
+
+    private fun ResultRow.serie() = "${this[Aparatos.tipo]}${this[Aparatos.numero]}"
+
+    /** El número tiene que ser de la serie de ese aparato y no estar ya usado en otra venta. */
+    private fun comprobarNumero(diferida: VentaSinConexion) {
+        val serie = Aparatos.select { Aparatos.clave eq diferida.aparato }.singleOrNull()?.serie()
+            ?: throw ConflictoException("Este aparato no está registrado en el servidor")
+        val numero = diferida.numeroTicket
+        require(numero.startsWith("$serie-") && numero.removePrefix("$serie-").matches(Regex("\\d{6,9}"))) {
+            "El número de ticket $numero no es de la serie $serie"
+        }
+        if (Ventas.select { Ventas.numeroTicket eq numero }.any()) {
+            throw ConflictoException("Ya hay otra venta con el ticket $numero")
+        }
+    }
+
+    private fun ponerNumeroDelAparato(venta: ResultRow, diferida: VentaSinConexion) {
+        if (venta[Ventas.numeroTicket] == diferida.numeroTicket) return
+        comprobarNumero(diferida)
+        Ventas.update({ Ventas.id eq venta[Ventas.id] }) { it[numeroTicket] = diferida.numeroTicket }
+    }
+
+    /** Vale el precio que pagó el cliente, aunque haya cambiado después; si difiere queda en el registro del servidor. */
+    private fun lineaCobrada(
+        cobrado: PrecioCobrado?, item: ItemVentaRequest, producto: ProductoResponse, vendedor: Int
+    ): CalculoVenta.Linea {
+        requireNotNull(cobrado) { "Falta el precio cobrado de ${producto.nombre}" }
+        require(cobrado.precio.isFinite() && cobrado.precio in 0.0..1_000_000.0) { "Precio cobrado no válido" }
+        require(cobrado.ivaPorcentaje in 0.0..100.0) { "Tipo de IVA inválido" }
+        if (cobrado.precio != producto.precio) {
+            log.warn("Venta sin conexión del empleado {}: producto {} cobrado a {} y ahora vale {}",
+                vendedor, producto.id, cobrado.precio, producto.precio)
+        }
+        return CalculoVenta.Linea(cobrado.precio, item.cantidad, cobrado.ivaPorcentaje)
+    }
+
+    /** La hora del aparato, salvo que su reloj esté claramente mal: entonces cuenta la de llegada. */
+    private fun momento(fecha: String, ahora: LocalDateTime): LocalDateTime {
+        val hecha = try {
+            LocalDateTime.parse(fecha)
+        } catch (e: DateTimeParseException) {
+            throw IllegalArgumentException("Fecha de la venta no válida")
+        }
+        return if (hecha > ahora || hecha < ahora.minusDays(60)) ahora else hecha
     }
 
     /** Junta las líneas repetidas y las ordena, para bloquear los productos siempre en el mismo orden. */
