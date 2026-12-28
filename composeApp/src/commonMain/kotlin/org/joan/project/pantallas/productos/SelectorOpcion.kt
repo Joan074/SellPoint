@@ -49,7 +49,7 @@ internal fun SelectorOpcion(
                     else -> ExposedDropdownMenuDefaults.TrailingIcon(abierto)
                 }
             },
-            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryEditable).fillMaxWidth()
+            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable).fillMaxWidth()
         )
         // Con una opción ya elegida se enseñan todas, para poder cambiarla sin borrar antes
         val visibles = remember(opciones, texto, elegida) {

@@ -3,10 +3,14 @@ package org.joan.project.pantallas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
@@ -18,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.BitmapPainter
@@ -60,6 +65,14 @@ fun PantallaLogin(
     val focusManager = LocalFocusManager.current
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+
+    // Al escribir la contraseña con el teclado del móvil abierto, el botón de entrar queda a la vista
+    val desplazamiento = rememberScrollState()
+    val botonEntrar = remember { BringIntoViewRequester() }
+    var enContrasena by remember { mutableStateOf(false) }
+    LaunchedEffect(enContrasena, desplazamiento.viewportSize) {
+        if (enContrasena) botonEntrar.bringIntoView()
+    }
 
     // Reaccionar a éxito / error
     LaunchedEffect(loginState) {
@@ -109,8 +122,10 @@ fun PantallaLogin(
             // Tarjeta central
             Card(
                 modifier = Modifier
-                    .widthIn(min = 340.dp, max = 440.dp)
-                    .align(Alignment.Center),
+                    .fillMaxSize()
+                    .verticalScroll(desplazamiento)
+                    .wrapContentSize(Alignment.Center)
+                    .widthIn(min = 340.dp, max = 440.dp),
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
                 ),
@@ -177,7 +192,7 @@ fun PantallaLogin(
                             }
                         },
                         leadingIcon = { Icon(Icons.Default.Lock, null) },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().onFocusChanged { enContrasena = it.isFocused },
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Password,
                             imeAction = ImeAction.Done
@@ -288,7 +303,8 @@ fun PantallaLogin(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp),
+                            .height(48.dp)
+                            .bringIntoViewRequester(botonEntrar),
                         enabled = !isLoading && usuario.isNotBlank() && contrasena.isNotBlank()
                     ) {
                         if (isLoading) {

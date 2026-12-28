@@ -18,7 +18,7 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.datetime.Clock
+import kotlin.time.Clock
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.todayIn
 import org.joan.project.db.entidades.CalculoVenta
@@ -31,6 +31,7 @@ import org.joan.project.scanner.LectorCodigos
 import org.joan.project.scanner.instanteMs
 import org.joan.project.sinconexion.VentasSinConexion
 import org.joan.project.sinconexion.porEnviar
+import org.joan.project.ui.BotonAtras
 import org.joan.project.viewmodel.AuthViewModel
 import org.joan.project.viewmodel.ClienteViewModel
 import org.joan.project.viewmodel.NegocioViewModel
@@ -85,6 +86,7 @@ fun PantallaCobrar(
     var procesando by remember { mutableStateOf(false) }  // hay un cobro o una anulación en curso
     var mostrarSelectorCliente by remember { mutableStateOf(false) }
     var abrirDialogoDescuento by remember { mutableStateOf(false) }
+    var confirmarSalida by remember { mutableStateOf(false) }
     var ventaResumen by remember { mutableStateOf<VentaResponse?>(null) }
     var cambioResumen by remember { mutableStateOf<Double?>(null) }
     var ultimaVentaCompletada by remember { mutableStateOf<VentaResponse?>(null) }
@@ -131,10 +133,21 @@ fun PantallaCobrar(
     }
 
     // Sin foco en la pantalla no llegarían ni los atajos ni el lector
-    val hayDialogo = mostrarSelectorCliente || abrirDialogoDescuento || ventaResumen != null
+    val hayDialogo = mostrarSelectorCliente || abrirDialogoDescuento || ventaResumen != null || confirmarSalida
     LaunchedEffect(pantallaConFoco, hayDialogo) {
         if (!pantallaConFoco && !hayDialogo) focoPantalla.requestFocus()
     }
+
+    // Un «atrás» sin querer no puede llevarse los productos ya pasados ni cortar un cobro
+    val hayTicketAMedias by remember { derivedStateOf { tickets.any { it.lineas.isNotEmpty() } } }
+    BotonAtras(activo = procesando || hayTicketAMedias) { if (!procesando) confirmarSalida = true }
+    if (confirmarSalida) AlertDialog(
+        onDismissRequest = { confirmarSalida = false },
+        title = { Text("¿Salir sin cobrar?") },
+        text = { Text("Se perderán los productos que has añadido.") },
+        confirmButton = { Button(onClick = { confirmarSalida = false }) { Text("Seguir cobrando") } },
+        dismissButton = { TextButton(onClick = onVolverClick) { Text("Salir") } }
+    )
 
     val productosFiltrados by remember { derivedStateOf { filtrarProductos(productos, categoria, query) } }
 
@@ -308,6 +321,11 @@ fun PantallaCobrar(
         val cobroCompacto = isSmall || (cobroBajoElTicket && maxWidth < 1350.dp)
         var tabIndex by remember { mutableStateOf(0) }  // 0=Carrito, 1=Productos
 
+        // El teclado del móvil encoge la pantalla: al buscar, ese hueco es para los productos y no para el cobro
+        var altoSinTeclado by remember(maxWidth) { mutableStateOf(maxHeight) }
+        if (maxHeight > altoSinTeclado) altoSinTeclado = maxHeight
+        val buscandoConTeclado = isSmall && enBuscador && maxHeight < altoSinTeclado * 0.8f
+
         val barraCobro: @Composable () -> Unit = {
             key(ticket) {
                 BarraCobro(
@@ -342,7 +360,7 @@ fun PantallaCobrar(
                     }
                 )
             },
-            bottomBar = { if (!cobroBajoElTicket) barraCobro() },
+            bottomBar = { if (!cobroBajoElTicket && !buscandoConTeclado) barraCobro() },
             snackbarHost = { SnackbarHost(snackbar) }
         ) { padding ->
             Column(Modifier.fillMaxSize().padding(padding)) {

@@ -177,14 +177,14 @@ internal fun evolucion(periodo: Periodo, actual: Estadisticas, previas: Estadist
     if (rango.dias <= Periodo.DIAS_POR_SEMANAS) return (0 until rango.dias).map { i ->
         val dia = rango.desde.mas(i)
         val previo = anterior?.desde?.mas(i)?.takeIf { it in anterior }
-        val corto = if (rango.dias <= 7) "${DIAS[dia.dayOfWeek.isoDayNumber - 1].take(3)} ${dia.dayOfMonth}"
-                    else if (periodo.tipo == TipoPeriodo.MES) "${dia.dayOfMonth}" else dia.corta()
+        val corto = if (rango.dias <= 7) "${DIAS[dia.dayOfWeek.isoDayNumber - 1].take(3)} ${dia.day}"
+                    else if (periodo.tipo == TipoPeriodo.MES) "${dia.day}" else dia.corta()
         tramo(corto, dia.larga().replaceFirstChar { it.uppercase() }, dia.inicio(), dia.final(), previo?.let { it.inicio() to it.final() })
     }
 
     val porSemanas = periodo.tipo == TipoPeriodo.FECHAS && rango.dias <= 200
     val cortes = generateSequence(rango.desde) { d ->
-        if (porSemanas) d.mas(7) else LocalDate(d.year, d.monthNumber, 1).plus(1, DateTimeUnit.MONTH)
+        if (porSemanas) d.mas(7) else LocalDate(d.year, d.month.number, 1).plus(1, DateTimeUnit.MONTH)
     }.takeWhile { it <= rango.hasta }.toList()
     return cortes.mapIndexed { i, desde ->
         val hasta = cortes.getOrNull(i + 1)?.mas(-1) ?: rango.hasta
@@ -192,7 +192,7 @@ internal fun evolucion(periodo: Periodo, actual: Estadisticas, previas: Estadist
             desde.minus(1, DateTimeUnit.YEAR).inicio() to
                 (cortes.getOrNull(i + 1)?.minus(1, DateTimeUnit.YEAR)?.mas(-1) ?: it.hasta).final()
         }
-        val mes = MESES[desde.monthNumber - 1]
+        val mes = MESES[desde.month.number - 1]
         if (porSemanas) tramo(desde.corta(), "Del ${desde.corta()} al ${hasta.corta()}", desde.inicio(), hasta.final(), previo)
         else tramo(mes.take(3), "${mes.replaceFirstChar { it.uppercase() }} de ${desde.year}", desde.inicio(), hasta.final(), previo)
     }

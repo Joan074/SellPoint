@@ -1,7 +1,7 @@
 package org.joan.project.db.repositories
 
-import org.jetbrains.exposed.sql.*
-import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.v1.core.*
+import org.jetbrains.exposed.v1.jdbc.*
 import org.joan.project.db.*
 import org.joan.project.db.DatabaseFactory.dbQuery
 import org.joan.project.db.entidades.EmpleadoLoginRequest
@@ -13,14 +13,14 @@ import org.joan.project.db.seguridad.Password
 class EmpleadoRepository {
 
     suspend fun autenticar(loginRequest: EmpleadoLoginRequest): EmpleadoResponse? = dbQuery {
-        Empleados.select { Empleados.usuario eq loginRequest.usuario }
+        Empleados.selectAll().where { Empleados.usuario eq loginRequest.usuario }
             .singleOrNull()
             ?.takeIf { Password.verify(loginRequest.contraseña, it[Empleados.contraseña]) }
             ?.aRespuesta()
     }
 
     suspend fun getById(id: Int): EmpleadoResponse? = dbQuery {
-        Empleados.select { Empleados.id eq id }.singleOrNull()?.aRespuesta()
+        Empleados.selectAll().where { Empleados.id eq id }.singleOrNull()?.aRespuesta()
     }
 
     suspend fun getAll(): List<EmpleadoResponse> = dbQuery {
@@ -61,10 +61,10 @@ class EmpleadoRepository {
 
     suspend fun eliminarEmpleado(id: Int): Boolean = dbQuery {
         comprobarQuedaOtroAdmin(id)
-        val tieneActividad = Ventas.select { Ventas.empleadoId eq id }.any() ||
-            Devoluciones.select { Devoluciones.empleadoId eq id }.any() ||
-            CierresCaja.select { CierresCaja.empleadoId eq id }.any() ||
-            MovimientosCaja.select { MovimientosCaja.empleadoId eq id }.any()
+        val tieneActividad = Ventas.selectAll().where { Ventas.empleadoId eq id }.any() ||
+            Devoluciones.selectAll().where { Devoluciones.empleadoId eq id }.any() ||
+            CierresCaja.selectAll().where { CierresCaja.empleadoId eq id }.any() ||
+            MovimientosCaja.selectAll().where { MovimientosCaja.empleadoId eq id }.any()
         if (tieneActividad) {
             throw ConflictoException("El empleado tiene ventas o movimientos de caja registrados; cámbiale la contraseña para retirarle el acceso")
         }
@@ -85,7 +85,7 @@ class EmpleadoRepository {
         }
 
     private fun comprobarUsuarioLibre(usuario: String, idPropio: Int?) {
-        val ocupado = Empleados.select { Empleados.usuario eq usuario }.any { it[Empleados.id].value != idPropio }
+        val ocupado = Empleados.selectAll().where { Empleados.usuario eq usuario }.any { it[Empleados.id].value != idPropio }
         if (ocupado) throw ConflictoException("El usuario '$usuario' ya está en uso")
     }
 

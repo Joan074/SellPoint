@@ -1,5 +1,9 @@
 package org.joan.project
 
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.asSkiaBitmap
@@ -9,6 +13,7 @@ import com.russhwolf.settings.PreferencesSettings
 import com.russhwolf.settings.Settings
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
+import kotlin.time.Clock
 import kotlinx.datetime.*
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.encodeToString
@@ -260,6 +265,7 @@ class PantallasTest {
 
     @Test
     fun `el reporte se guarda en PDF con y sin ventas`() {
+        pantalla({}) {} // Los dibujos del PDF necesitan Compose iniciado, como en la app con su ventana
         val ahora = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
         val mes = Periodo.de(TipoPeriodo.MES, ahora.date, ahora)
         for (lista in listOf(VENTAS_DEMO, emptyList())) {
@@ -289,7 +295,7 @@ class PantallasTest {
         try {
             for (lista in listOf(ventasDeUnAnio(20), ventasDeUnAnio(1), ventasDeUnAnio(20).take(300), ventasDeUnAnio(5).take(5))) {
                 generarPdfVentas(archivo.path, "Tienda", "Del 1 ene 2026 al 31 dic 2026", lista)
-                val reales = com.lowagie.text.pdf.PdfReader(archivo.path).run { numberOfPages.also { close() } }
+                val reales = com.lowagie.text.pdf.PdfReader(archivo.readBytes()).run { numberOfPages.also { close() } }
                 val avisadas = paginasLista(lista)
                 assertTrue(kotlin.math.abs(reales - avisadas) <= maxOf(1, reales / 7), "avisa de $avisadas y salen $reales")
             }
@@ -327,6 +333,57 @@ class PantallasTest {
             assertEquals("%PDF", archivo.readBytes().decodeToString(0, 4))
         } finally {
             archivo.delete()
+        }
+    }
+
+    /** Un móvil; con el teclado abierto queda poco [alto]. */
+    private fun movil(alto: Int, contenido: @Composable () -> Unit, prueba: ComposeUiTest.() -> Unit) =
+        runDesktopComposeUiTest(width = 400, height = alto) {
+            mainClock.autoAdvance = false
+            setContent { SellPointTheme { contenido() } }
+            prueba()
+        }
+
+    /** Que se vea entero: ni aplastado por falta de sitio ni recortado por lo que lo contiene. */
+    private fun SemanticsNodeInteraction.assertEntero() = fetchSemanticsNode().let {
+        assertTrue(it.size.height >= 12, "solo mide ${it.size.height} de alto")
+        assertEquals(it.size.height.toFloat(), it.boundsInRoot.height, 1f)
+    }
+
+    @Test
+    fun `en el movil las cifras de Inicio se ven enteras`() =
+        movil(850, { PantallaInicioRoute(onSeleccion = {}, onCerrarSesion = {}, onAjustesClick = {}) }) {
+            esperar(hasText("Inventario"))
+            mainClock.advanceTimeBy(500)
+            onNodeWithText("Inventario", useUnmergedTree = true).assertEntero()
+            onAllNodes(hasText("€ ", substring = true), useUnmergedTree = true)[0].assertEntero()
+        }
+
+    @Test
+    fun `con el teclado del movil abierto se puede pulsar Iniciar sesion`() =
+        movil(430, { PantallaLogin(onLoginSuccess = {}) }) {
+            esperar(hasText("Contraseña"))
+            onNodeWithText("Contraseña").performClick()
+            mainClock.advanceTimeBy(2000)
+            onNodeWithText("Iniciar sesión").assertEntero()
+            onNodeWithText("Contraseña").assertEntero()
+        }
+
+    @Test
+    fun `al buscar en el movil el teclado deja ver los productos`() {
+        var alto by mutableStateOf(800.dp)
+        movil(800, { Box(Modifier.height(alto)) { PantallaCobrar(onVolverClick = {}) } }) {
+            esperar(hasText("Finalizar venta"))
+            pulsar(onNodeWithText("Productos"))
+            esperar(hasText("Buscar o escanear código"))
+            pulsar(onNodeWithText("Buscar o escanear código"))
+            alto = 430.dp
+            mainClock.advanceTimeBy(500)
+            onNodeWithText("Finalizar venta").assertDoesNotExist()
+            onNodeWithText("Coca-Cola 33cl").assertIsDisplayed()
+            alto = 800.dp
+            mainClock.advanceTimeBy(500)
+            onNodeWithText("Finalizar venta").assertIsDisplayed()
         }
     }
 

@@ -5,7 +5,7 @@ import org.koin.compose.koinInject
 import org.joan.project.viewmodel.ProductoViewModel
 import org.joan.project.viewmodel.VentaViewModel
 import org.joan.project.viewmodel.AuthViewModel
-import kotlinx.datetime.Clock
+import kotlin.time.Clock
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.todayIn
 import org.joan.project.util.KpiUtils

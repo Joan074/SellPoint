@@ -3,9 +3,9 @@ package org.joan.project
 import io.ktor.client.call.*
 import io.ktor.http.*
 import io.ktor.server.application.*
-import org.jetbrains.exposed.sql.*
-import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
-import org.jetbrains.exposed.sql.transactions.transaction
+import org.jetbrains.exposed.v1.core.*
+import org.jetbrains.exposed.v1.jdbc.*
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.joan.project.db.*
 import org.joan.project.db.entidades.CierreCajaRequest
 import org.joan.project.db.entidades.CierreCajaResponse
@@ -22,7 +22,7 @@ class ArranqueTest {
     }
 
     private fun claveActualEs(clave: String) = transaction {
-        Password.verify(clave, Empleados.select { Empleados.usuario eq "admin" }.single()[Empleados.contraseña])
+        Password.verify(clave, Empleados.selectAll().where { Empleados.usuario eq "admin" }.single()[Empleados.contraseña])
     }
 
     @Test

@@ -15,6 +15,7 @@ import org.joan.project.items.AvisoVentasPendientes
 import org.joan.project.pantallas.*
 import org.joan.project.pantallas.productos.EstadoProductos
 import org.joan.project.sinconexion.VentasSinConexion
+import org.joan.project.ui.BotonAtras
 import org.joan.project.viewmodel.AuthViewModel
 import org.joan.project.viewmodel.CategoriaViewModel
 import org.joan.project.viewmodel.ClienteViewModel
@@ -56,6 +57,11 @@ fun AppPrincipal(
 
     var pantalla by remember { mutableStateOf<Pantalla>(Pantalla.Inicio) }
     val estadoProductos = remember { EstadoProductos() }
+
+    // En Inicio no se toca: ahí «atrás» sale de la app, como en cualquier otra
+    BotonAtras(activo = pantalla != Pantalla.Inicio && pantalla != Pantalla.Login) {
+        pantalla = if (pantalla is Pantalla.Crear || pantalla is Pantalla.Editar) Pantalla.Listado else Pantalla.Inicio
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
     val isMobile = maxWidth < 600.dp

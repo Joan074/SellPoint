@@ -1,12 +1,13 @@
 package org.joan.project.db
 
-import org.jetbrains.exposed.dao.id.IntIdTable
-import org.jetbrains.exposed.sql.javatime.timestamp
-import org.jetbrains.exposed.sql.*
-import org.jetbrains.exposed.sql.javatime.CurrentTimestamp
-import org.jetbrains.exposed.sql.javatime.datetime
+import org.jetbrains.exposed.v1.core.dao.id.IntIdTable
+import org.jetbrains.exposed.v1.javatime.timestamp
+import org.jetbrains.exposed.v1.core.*
+import org.jetbrains.exposed.v1.jdbc.*
+import org.jetbrains.exposed.v1.javatime.CurrentTimestamp
+import org.jetbrains.exposed.v1.javatime.datetime
 import java.math.BigDecimal
-import org.jetbrains.exposed.sql.Table
+import org.jetbrains.exposed.v1.core.Table
 
 object Clientes : IntIdTable() {
     val nombre = varchar("nombre", 255)
@@ -46,7 +47,7 @@ object Productos : IntIdTable() {
     val imagenUrl = varchar("imagen_url", 500).nullable() // 👈 Añadido
     val activo = bool("activo").default(true)
     val ivaPorcentaje = decimal("iva_porcentaje", 5, 2).default(BigDecimal("21.00"))
-    val fechaCreacion = timestamp("fecha_creacion").defaultExpression(CurrentTimestamp())
+    val fechaCreacion = timestamp("fecha_creacion").defaultExpression(CurrentTimestamp)
 }
 
 

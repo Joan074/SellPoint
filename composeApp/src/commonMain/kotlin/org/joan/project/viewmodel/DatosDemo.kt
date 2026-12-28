@@ -1,5 +1,6 @@
 package org.joan.project.viewmodel
 
+import kotlin.time.Clock
 import kotlinx.datetime.*
 import kotlin.time.Duration.Companion.days
 import org.joan.project.db.entidades.*
@@ -180,7 +181,7 @@ private fun venta(
     val base = Clock.System.now().minus(diasAtras.days).toLocalDateTime(tz)
     val h   = hora.substringBefore(":").toInt()
     val m   = hora.substringAfter(":").toInt()
-    val ldt = LocalDateTime(base.year, base.month, base.dayOfMonth, h, m, 0)
+    val ldt = LocalDateTime(base.year, base.month, base.day, h, m, 0)
 
     val calculo  = calcularVenta(items)
     val cliente  = clienteId?.let { cid ->

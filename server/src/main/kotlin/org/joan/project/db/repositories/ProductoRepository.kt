@@ -1,8 +1,8 @@
 package org.joan.project.db.repositories
 
 import org.joan.project.db.DatabaseFactory.dbQuery
-import org.jetbrains.exposed.sql.*
-import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.v1.core.*
+import org.jetbrains.exposed.v1.jdbc.*
 import org.joan.project.db.Categorias
 import org.joan.project.db.Productos
 import org.joan.project.db.Proveedores
@@ -14,13 +14,13 @@ private const val PRECIO_MAXIMO = 99_999_999.99
 class ProductoRepository {
     suspend fun getAll(): List<ProductoResponse> = dbQuery {
         (Productos innerJoin Categorias innerJoin Proveedores)
-            .select { Productos.activo eq true }  // Filtrar solo activos
+            .selectAll().where { Productos.activo eq true }  // Filtrar solo activos
             .map { toProductoResponse(it) }
     }
 
     suspend fun getById(id: Int, tambienRetirados: Boolean = false): ProductoResponse? = dbQuery {
         (Productos.innerJoin(Categorias).innerJoin(Proveedores))
-            .select { Productos.id eq id }
+            .selectAll().where { Productos.id eq id }
             .apply { if (!tambienRetirados) andWhere { Productos.activo eq true } }
             .map { toProductoResponse(it) }
             .singleOrNull()
@@ -35,7 +35,7 @@ class ProductoRepository {
 
     private fun comprobarCodigoLibre(codigo: String?, idPropio: Int?) {
         if (codigo == null) return
-        val ocupado = Productos.select { Productos.codigoBarras eq codigo }
+        val ocupado = Productos.selectAll().where { Productos.codigoBarras eq codigo }
             .any { it[Productos.id].value != idPropio }
         if (ocupado) throw ConflictoException("Ese código de barras ya está en uso por otro producto.")
     }
@@ -58,7 +58,7 @@ class ProductoRepository {
 
         // Necesitamos hacer join para obtener nombres de categoría/proveedor
         (Productos.innerJoin(Categorias).innerJoin(Proveedores))
-            .select { Productos.id eq insert[Productos.id] }
+            .selectAll().where { Productos.id eq insert[Productos.id] }
             .map { toProductoResponse(it) }
             .single()
     }
@@ -75,7 +75,7 @@ class ProductoRepository {
             // Sumar la diferencia conserva las ventas hechas mientras el formulario estaba abierto
             val visto = productoRequest.stockAnterior
             if (visto == null) it[stock] = productoRequest.stock
-            else it.update(stock, SqlExpressionBuilder.run { stock + (productoRequest.stock - visto) })
+            else it.update(stock, stock + (productoRequest.stock - visto))
             it[categoriaId] = productoRequest.categoriaId
             it[proveedorId] = productoRequest.proveedorId
             it[codigoBarras] = codigo
@@ -98,14 +98,14 @@ class ProductoRepository {
             require(it in CalculoVenta.VARIACION_PRECIO) { "El porcentaje debe estar entre -90 y 500" }
         }
         cambio.categoriaId?.let { id ->
-            require(!Categorias.select { Categorias.id eq id }.empty()) { "La categoría no existe" }
+            require(!Categorias.selectAll().where { Categorias.id eq id }.empty()) { "La categoría no existe" }
         }
         cambio.proveedorId?.let { id ->
-            require(!Proveedores.select { Proveedores.id eq id }.empty()) { "El proveedor no existe" }
+            require(!Proveedores.selectAll().where { Proveedores.id eq id }.empty()) { "El proveedor no existe" }
         }
 
         // En orden y bloqueadas, para que dos cambios a la vez no se pisen ni se bloqueen entre sí
-        val filas = Productos.select { (Productos.id inList ids) and (Productos.activo eq true) }
+        val filas = Productos.selectAll().where { (Productos.id inList ids) and (Productos.activo eq true) }
             .orderBy(Productos.id).forUpdate().toList()
         if (filas.size != ids.size) {
             throw ConflictoException("Alguno de los productos ya no existe. Recarga la lista.")
@@ -127,15 +127,13 @@ class ProductoRepository {
             }
         }
         (Productos innerJoin Categorias innerJoin Proveedores)
-            .select { Productos.id inList ids }
+            .selectAll().where { Productos.id inList ids }
             .map { toProductoResponse(it) }
     }
 
     suspend fun sumarStock(id: Int, cantidad: Int): Boolean = dbQuery {
         Productos.update({ Productos.id eq id }) {
-            with(SqlExpressionBuilder) {
-                it.update(stock, stock + cantidad)
-            }
+            it.update(stock, stock + cantidad)
         } > 0
     }
 
@@ -146,9 +144,7 @@ class ProductoRepository {
      */
     suspend fun restarStock(id: Int, cantidad: Int): Boolean = dbQuery {
         Productos.update({ Productos.id eq id }) {
-            with(SqlExpressionBuilder) {
-                it.update(stock, stock - cantidad)
-            }
+            it.update(stock, stock - cantidad)
         } > 0
     }
 
@@ -164,7 +160,7 @@ class ProductoRepository {
 
     suspend fun buscarProductosPorNombre(term: String): List<ProductoResponse> = dbQuery {
         (Productos.innerJoin(Categorias).innerJoin(Proveedores))
-            .select { (Productos.nombre like "%${term}%") and (Productos.activo eq true) }
+            .selectAll().where { (Productos.nombre like "%${term}%") and (Productos.activo eq true) }
             .map { toProductoResponse(it) }
     }
 
@@ -177,12 +173,12 @@ class ProductoRepository {
 
     /** Pone o quita la foto y devuelve la anterior si ya no la usa nadie y se puede borrar. */
     suspend fun cambiarFoto(id: Int, url: String?): String? = dbQuery {
-        val fila = Productos.select { Productos.id eq id }.forUpdate().singleOrNull()
+        val fila = Productos.selectAll().where { Productos.id eq id }.forUpdate().singleOrNull()
             ?: throw NoEncontradoException("Producto no encontrado")
         Productos.update({ Productos.id eq id }) { it[imagenUrl] = url }
         fila[Productos.imagenUrl]?.takeIf { anterior ->
-            anterior != url && Productos.select { Productos.imagenUrl eq anterior }.empty() &&
-                Categorias.select { Categorias.imagenUrl eq anterior }.empty()
+            anterior != url && Productos.selectAll().where { Productos.imagenUrl eq anterior }.empty() &&
+                Categorias.selectAll().where { Categorias.imagenUrl eq anterior }.empty()
         }
     }
 

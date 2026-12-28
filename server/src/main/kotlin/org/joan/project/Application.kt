@@ -3,7 +3,7 @@ package org.joan.project
 import io.ktor.server.application.*
 import io.ktor.server.engine.*
 import io.ktor.server.netty.*
-import io.ktor.server.plugins.callloging.*
+import io.ktor.server.plugins.calllogging.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.joan.project.db.initDatabase

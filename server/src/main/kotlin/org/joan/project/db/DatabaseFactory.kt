@@ -3,14 +3,15 @@ package org.joan.project.db
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.coroutineContext
-import org.jetbrains.exposed.sql.Database
-import org.jetbrains.exposed.sql.SchemaUtils
-import org.jetbrains.exposed.sql.Transaction
-import org.jetbrains.exposed.sql.transactions.experimental.newSuspendedTransaction
-import org.jetbrains.exposed.sql.transactions.transaction
+import org.jetbrains.exposed.v1.jdbc.Database
+import org.jetbrains.exposed.v1.jdbc.SchemaUtils
+import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
+import org.jetbrains.exposed.v1.jdbc.transactions.suspendTransaction
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 
 object DatabaseFactory {
     @Volatile private var initialized = false
@@ -34,7 +35,8 @@ object DatabaseFactory {
             password = dbPassword
             maximumPoolSize = 5
             isAutoCommit = false
-            transactionIsolation = "TRANSACTION_REPEATABLE_READ"
+            // Con REPEATABLE_READ, dos cajas que venden a la vez el mismo producto chocan y una falla
+            transactionIsolation = "TRANSACTION_READ_COMMITTED"
             poolName = "SellPointPool"
         }
 
@@ -77,7 +79,7 @@ object DatabaseFactory {
      * Supabase publica por internet las tablas sin RLS para quien tenga la clave pública, que va
      * dentro de la app. Con RLS y sin políticas solo entra este servidor, que es el propietario.
      */
-    private fun Transaction.cerrarAccesoPublico() {
+    private fun JdbcTransaction.cerrarAccesoPublico() {
         val abiertas = exec(
             "SELECT relname FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relkind = 'r' AND NOT relrowsecurity"
         ) { rs -> buildSet { while (rs.next()) add(rs.getString(1)) } }.orEmpty()
@@ -95,5 +97,5 @@ object DatabaseFactory {
      */
     suspend fun <T> dbQuery(block: suspend () -> T): T =
         if (coroutineContext[Clave] != null) block()
-        else newSuspendedTransaction(Dispatchers.IO + EnTransaccion) { block() }
+        else withContext(Dispatchers.IO + EnTransaccion) { suspendTransaction { block() } }
 }

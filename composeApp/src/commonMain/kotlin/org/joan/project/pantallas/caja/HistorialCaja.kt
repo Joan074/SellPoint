@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlin.time.Clock
 import kotlinx.datetime.*
 import org.joan.project.db.entidades.CierreCajaResponse
 import org.joan.project.items.AvisoCarga
@@ -138,7 +139,7 @@ private fun Descuadres(balance: BalanceCierres, rango: Rango, modifier: Modifier
         val estilo = MaterialTheme.typography.bodySmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
         val tope = remember(balance) { marcasEje(balance.porDia.values.maxOf { abs(it) }).last() }
         val eje = remember(tope, estilo) { listOf(tope, 0.0, -tope).map { it to medidor.measure(money(it).removeSuffix(",00"), estilo) } }
-        val etiquetas = remember(dias, estilo) { dias.map { medidor.measure("${it.dayOfMonth}", estilo) } }
+        val etiquetas = remember(dias, estilo) { dias.map { medidor.measure("${it.day}", estilo) } }
         val margen = (eje.maxOf { it.second.size.width } + 24).toFloat()
 
         fun descripcion(dia: LocalDate) = balance.porDia[dia]?.let(::textoDiferencia) ?: "No se cerró la caja"

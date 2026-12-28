@@ -56,7 +56,7 @@ internal data class Periodo(val tipo: TipoPeriodo, val completo: Rango, val ahor
                 else -> completo.desde.larga().replaceFirstChar { it.uppercase() }
             }
             TipoPeriodo.SEMANA -> if (enCurso) "Esta semana" else "Semana del ${completo.desde.corta()}"
-            TipoPeriodo.MES -> "${MESES[completo.desde.monthNumber - 1].replaceFirstChar { it.uppercase() }} de ${completo.desde.year}"
+            TipoPeriodo.MES -> "${MESES[completo.desde.month.number - 1].replaceFirstChar { it.uppercase() }} de ${completo.desde.year}"
             TipoPeriodo.ANIO -> "Año ${completo.desde.year}"
             TipoPeriodo.FECHAS -> "Fechas elegidas"
         }
@@ -114,7 +114,7 @@ internal data class Periodo(val tipo: TipoPeriodo, val completo: Rango, val ahor
             val desde = when (tipo) {
                 TipoPeriodo.DIA, TipoPeriodo.FECHAS -> fecha
                 TipoPeriodo.SEMANA -> fecha.mas(1 - fecha.dayOfWeek.isoDayNumber)
-                TipoPeriodo.MES -> LocalDate(fecha.year, fecha.monthNumber, 1)
+                TipoPeriodo.MES -> LocalDate(fecha.year, fecha.month.number, 1)
                 TipoPeriodo.ANIO -> LocalDate(fecha.year, 1, 1)
             }
             val hasta = when (tipo) {
@@ -141,7 +141,7 @@ internal fun LocalDate.mas(dias: Int) = plus(dias, DateTimeUnit.DAY)
 private fun LocalDate.menosUnAnio() = minus(1, DateTimeUnit.YEAR)
 
 /** "24 dic" */
-internal fun LocalDate.corta() = "$dayOfMonth ${MESES[monthNumber - 1].take(3)}"
+internal fun LocalDate.corta() = "$day ${MESES[month.number - 1].take(3)}"
 
 /** "jueves 24 de diciembre" */
-internal fun LocalDate.larga() = "${DIAS[dayOfWeek.isoDayNumber - 1]} $dayOfMonth de ${MESES[monthNumber - 1]}"
+internal fun LocalDate.larga() = "${DIAS[dayOfWeek.isoDayNumber - 1]} $day de ${MESES[month.number - 1]}"
