@@ -2,6 +2,10 @@ package org.joan.project.service
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -21,19 +25,39 @@ actual fun imagenBitmapDeBytes(bytes: ByteArray): ImageBitmap? =
 
 private const val MAX_DIM = 800
 
-actual fun comprimirImagenJpeg(bytes: ByteArray): ByteArray {
-    val original = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return bytes
-    val (newW, newH) = calcularDimensiones(original.width, original.height)
-    val scaled = Bitmap.createScaledBitmap(original, newW, newH, true)
-    val out = ByteArrayOutputStream()
-    scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
-    return out.toByteArray()
-}
+actual fun prepararFoto(bytes: ByteArray): ByteArray? = runCatching {
+    // Primero solo las medidas: una foto del móvil entera en memoria puede no caber
+    val medidas = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, medidas)
+    var reduccion = 1
+    while (maxOf(medidas.outWidth, medidas.outHeight) / (reduccion * 2) >= MAX_DIM) reduccion *= 2
+    val original = BitmapFactory.decodeByteArray(
+        bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = reduccion }
+    ) ?: return@runCatching null
 
-private fun calcularDimensiones(w: Int, h: Int): Pair<Int, Int> {
-    if (w <= MAX_DIM && h <= MAX_DIM) return w to h
-    val ratio = minOf(MAX_DIM.toDouble() / w, MAX_DIM.toDouble() / h)
-    return (w * ratio).toInt() to (h * ratio).toInt()
+    val escala = minOf(1f, MAX_DIM.toFloat() / maxOf(original.width, original.height))
+    val matriz = Matrix().apply { setScale(escala, escala); enderezar(bytes) }
+    val derecha = Bitmap.createBitmap(original, 0, 0, original.width, original.height, matriz, true)
+    // Sobre blanco: el JPG no tiene transparencia y la dejaría en negro
+    val final = Bitmap.createBitmap(derecha.width, derecha.height, Bitmap.Config.ARGB_8888)
+    Canvas(final).apply { drawColor(Color.WHITE); drawBitmap(derecha, 0f, 0f, null) }
+    ByteArrayOutputStream().also { final.compress(Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray()
+}.getOrNull()
+
+/** El móvil guarda la foto tumbada y apunta aparte cómo hay que girarla. */
+private fun Matrix.enderezar(bytes: ByteArray) {
+    val orientacion = runCatching {
+        ExifInterface(bytes.inputStream()).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+    when (orientacion) {
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> postScale(-1f, 1f)
+        ExifInterface.ORIENTATION_ROTATE_180 -> postRotate(180f)
+        ExifInterface.ORIENTATION_FLIP_VERTICAL -> postScale(1f, -1f)
+        ExifInterface.ORIENTATION_TRANSPOSE -> { postRotate(90f); postScale(-1f, 1f) }
+        ExifInterface.ORIENTATION_ROTATE_90 -> postRotate(90f)
+        ExifInterface.ORIENTATION_TRANSVERSE -> { postRotate(-90f); postScale(-1f, 1f) }
+        ExifInterface.ORIENTATION_ROTATE_270 -> postRotate(270f)
+    }
 }
 
 // Logo selection requires async activity result — not supported as a sync call on Android.

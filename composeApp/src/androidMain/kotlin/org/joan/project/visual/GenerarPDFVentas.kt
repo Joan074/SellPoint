@@ -8,9 +8,9 @@ actual val pdfDisponible: Boolean = false
 
 actual fun seleccionarRutaPdf(): String? = null
 
-internal actual fun generarPdfReporte(rutaArchivo: String, negocio: String, informe: Informe, ventas: List<VentaResponse>) {
-    /* PDF export not supported on Android in this version */
-}
+internal actual fun generarPdfReporte(rutaArchivo: String, negocio: String, informe: Informe) = Unit
+
+internal actual fun generarPdfVentas(rutaArchivo: String, negocio: String, fechas: String, ventas: List<VentaResponse>) = Unit
 
 internal actual fun generarPdfCierre(rutaArchivo: String, negocio: String, cierre: CierreCajaResponse) = Unit
 

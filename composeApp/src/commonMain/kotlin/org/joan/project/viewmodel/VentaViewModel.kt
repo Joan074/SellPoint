@@ -76,8 +76,8 @@ class VentaViewModel(
         }
     }
 
-    /** Pide las ventas mes a mes: un año entero de una vez es demasiado para el servidor. */
-    private suspend fun consultar(token: String, desde: LocalDate, hasta: LocalDate): List<VentaResponse> {
+    /** Las ventas entre dos días, sin tocar las que se están viendo. Se piden mes a mes: un año entero de una vez es demasiado para el servidor. */
+    suspend fun consultar(token: String, desde: LocalDate, hasta: LocalDate): List<VentaResponse> {
         if (token == DEMO_TOKEN) return demoEntre(desde, hasta)
         val turno = Semaphore(2)
         return coroutineScope {

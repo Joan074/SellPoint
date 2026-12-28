@@ -4,17 +4,19 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.jetbrains.skia.Color
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.FilterMipmap
+import org.jetbrains.skia.FilterMode
 import org.jetbrains.skia.Image as SkiaImage
-import java.awt.RenderingHints
-import java.awt.image.BufferedImage
-import java.io.ByteArrayOutputStream
+import org.jetbrains.skia.MipmapMode
+import org.jetbrains.skia.Rect
+import org.jetbrains.skia.Surface
 import java.io.File
 import java.util.concurrent.CompletableFuture
-import javax.imageio.IIOImage
-import javax.imageio.ImageIO
-import javax.imageio.ImageWriteParam
 import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
+import kotlin.math.roundToInt
 
 actual suspend fun seleccionarImagenBytes(): ByteArray? {
     val future = CompletableFuture<File?>()
@@ -35,40 +37,21 @@ actual fun imagenBitmapDeBytes(bytes: ByteArray): ImageBitmap? =
     runCatching { SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull()
 
 private const val MAX_DIM = 800
-private const val JPEG_QUALITY = 0.8f
 
-actual fun comprimirImagenJpeg(bytes: ByteArray): ByteArray {
-    val original = ImageIO.read(bytes.inputStream()) ?: return bytes
-    val (newWidth, newHeight) = calcularDimensiones(original.width, original.height)
-
-    val resized = BufferedImage(newWidth, newHeight, BufferedImage.TYPE_INT_RGB)
-    val g2d = resized.createGraphics()
-    g2d.color = java.awt.Color.WHITE
-    g2d.fillRect(0, 0, newWidth, newHeight)
-    g2d.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
-    g2d.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
-    g2d.drawImage(original, 0, 0, newWidth, newHeight, null)
-    g2d.dispose()
-
-    val writer = ImageIO.getImageWritersByFormatName("jpeg").next()
-    val param = writer.defaultWriteParam.apply {
-        compressionMode = ImageWriteParam.MODE_EXPLICIT
-        compressionQuality = JPEG_QUALITY
-    }
-
-    val out = ByteArrayOutputStream()
-    writer.output = ImageIO.createImageOutputStream(out)
-    writer.write(null, IIOImage(resized, null, null), param)
-    writer.dispose()
-
-    return out.toByteArray()
-}
-
-private fun calcularDimensiones(width: Int, height: Int): Pair<Int, Int> {
-    if (width <= MAX_DIM && height <= MAX_DIM) return width to height
-    val ratio = minOf(MAX_DIM.toDouble() / width, MAX_DIM.toDouble() / height)
-    return (width * ratio).toInt() to (height * ratio).toInt()
-}
+// Skia entiende JPG, PNG y WEBP, y endereza las fotos según la orientación que guarda el móvil
+actual fun prepararFoto(bytes: ByteArray): ByteArray? = runCatching {
+    val original = SkiaImage.makeFromEncoded(bytes)
+    val escala = minOf(1f, MAX_DIM.toFloat() / maxOf(original.width, original.height))
+    val ancho = (original.width * escala).roundToInt().coerceAtLeast(1)
+    val alto = (original.height * escala).roundToInt().coerceAtLeast(1)
+    val lienzo = Surface.makeRasterN32Premul(ancho, alto)
+    lienzo.canvas.clear(Color.WHITE)
+    lienzo.canvas.drawImageRect(
+        original, Rect.makeWH(original.width.toFloat(), original.height.toFloat()), Rect.makeWH(ancho.toFloat(), alto.toFloat()),
+        FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR), null, true
+    )
+    lienzo.makeImageSnapshot().encodeToData(EncodedImageFormat.JPEG, 80)?.bytes
+}.getOrNull()
 
 actual fun cargarImagenLocalBitmap(path: String): ImageBitmap? =
     runCatching {

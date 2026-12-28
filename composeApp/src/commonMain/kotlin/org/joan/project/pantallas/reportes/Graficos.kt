@@ -19,15 +19,21 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
@@ -45,6 +51,34 @@ internal val COLOR_ACTUAL = Color(0xFF00897B)
 internal val COLOR_ANTERIOR = Color(0xFFBCC4CC)
 internal val COLOR_REJILLA = Color(0xFFE6E9ED)
 internal val COLOR_SUBE = Color(0xFF006C10)
+internal val COLOR_MEJOR = Color(0xFF00574B)
+internal val COLOR_GUIA = Color(0xFFD3D9DF)
+internal val COLOR_EJE = Color(0xFF8E9399)
+internal val COLOR_MEDIA = Color(0xFF1C2B3A)
+
+/** Qué tipo de información lleva una tarjeta; solo tiñe el recuadro de su icono. */
+internal enum class Tono(val fondo: Color, val tinta: Color) {
+    DINERO(Color(0xFFDDF0ED), Color(0xFF00695C)),
+    NEUTRO(Color(0xFFE8ECF0), Color(0xFF42525F)),
+    AVISO(Color(0xFFFBEBD3), Color(0xFF8A5200))
+}
+
+/** Cifras de ancho fijo, para que las columnas de números queden alineadas. */
+internal fun TextStyle.cifras() = copy(fontFeatureSettings = "tnum")
+
+/** "1.403" */
+internal fun entero(n: Int) = n.toString().reversed().chunked(3).joinToString(".").reversed()
+
+/** Un importe con el símbolo y los céntimos más pequeños, para que se lean primero los euros. */
+@Composable
+internal fun Cifra(texto: String, estilo: TextStyle) {
+    val menor = SpanStyle(fontSize = estilo.fontSize * 0.6f, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(buildAnnotatedString {
+        append(texto)
+        if (texto.startsWith("€ ")) addStyle(menor, 0, 2)
+        texto.indexOf(',').takeIf { it >= 0 }?.let { addStyle(menor, it, texto.length) }
+    }, style = estilo, maxLines = 1)
+}
 
 internal fun colorPago(metodo: String): Color = when (metodo) {
     "EFECTIVO" -> COLOR_ACTUAL
@@ -60,7 +94,7 @@ internal fun numero(valor: Double, decimales: Int = 1): String = "%.${decimales}
 
 internal fun porcentaje(parte: Double, total: Double): Int = if (total <= 0.0) 0 else (parte / total * 100).roundToInt()
 
-internal fun plural(n: Int, uno: String, varios: String) = "$n ${if (n == 1) uno else varios}"
+internal fun plural(n: Int, uno: String, varios: String) = "${entero(n)} ${if (n == 1) uno else varios}"
 
 /** Recuadro con título y una línea que explica qué se está viendo. */
 @Composable
@@ -69,6 +103,8 @@ internal fun Tarjeta(
     modifier: Modifier = Modifier,
     explicacion: String? = null,
     accion: (@Composable () -> Unit)? = null,
+    icono: ImageVector? = null,
+    tono: Tono = Tono.NEUTRO,
     contenido: @Composable ColumnScope.() -> Unit
 ) {
     Surface(
@@ -79,6 +115,12 @@ internal fun Tarjeta(
     ) {
         Column(Modifier.padding(20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                icono?.let {
+                    Box(Modifier.size(38.dp).background(tono.fondo, MaterialTheme.shapes.small), contentAlignment = Alignment.Center) {
+                        Icon(it, null, Modifier.size(20.dp), tint = tono.tinta)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                }
                 Column(Modifier.weight(1f)) {
                     Text(titulo, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     explicacion?.let { TextoSuave(it) }
@@ -106,7 +148,10 @@ internal fun Variacion(cambio: Int?, modifier: Modifier = Modifier) {
         cambio > 0 -> COLOR_SUBE
         else -> MaterialTheme.colorScheme.error
     }
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier.background(color.copy(alpha = 0.09f), RoundedCornerShape(6.dp)).padding(horizontal = 7.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         if (cambio != null && cambio != 0) Icon(
             if (cambio > 0) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward,
             contentDescription = if (cambio > 0) "Sube" else "Baja",
@@ -162,7 +207,18 @@ private fun DrawScope.columna(color: Color, x: Float, ancho: Float, alto: Float,
     drawPath(Path().apply { addRoundRect(RoundRect(x, base - alto, x + ancho, base, topLeftCornerRadius = r, topRightCornerRadius = r)) }, color)
 }
 
-/** Columnas en euros. Con [leyendaAnterior] pinta al lado, en gris, las del periodo comparado. */
+/** Línea de referencia de un gráfico, con el nombre que lleva en la leyenda. */
+internal data class Referencia(val nombre: String, val valor: Double)
+
+private fun DrawScope.discontinua(color: Color, y: Float, desde: Float, grosor: Dp, trazo: Dp) = drawLine(
+    color, Offset(desde, y), Offset(size.width, y), grosor.toPx(),
+    pathEffect = PathEffect.dashPathEffect(floatArrayOf(trazo.toPx(), trazo.toPx()))
+)
+
+/**
+ * Columnas en euros. Con [leyendaAnterior] pinta al lado, en gris, las del periodo comparado.
+ * La columna más alta, o la señalada, lleva su importe encima.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun GraficoColumnas(
@@ -171,7 +227,8 @@ internal fun GraficoColumnas(
     leyendaAnterior: String?,
     modifier: Modifier = Modifier,
     alto: Dp = 260.dp,
-    media: Boolean = false
+    media: Boolean = false,
+    referencia: Referencia? = null
 ) {
     var elegido by remember(tramos) { mutableStateOf<Int?>(null) }
     val comparar = leyendaAnterior != null && tramos.any { (it.anterior ?: 0.0) > 0.0 }
@@ -183,6 +240,11 @@ internal fun GraficoColumnas(
     val ejeY = remember(marcas, estilo) { marcas.map { medidor.measure(money(it).removeSuffix(",00"), estilo) } }
     val ejeX = remember(tramos, estilo) { tramos.map { medidor.measure(it.corto, estilo) } }
     val margen = (ejeY.maxOf { it.size.width } + 24).toFloat()
+    val mejor = tramos.indices.maxByOrNull { tramos[it].total }?.takeIf { tramos[it].total > 0 }
+    val rotulado = elegido?.takeIf { tramos[it].total > 0 } ?: mejor
+    val estiloRotulo = MaterialTheme.typography.labelMedium.copy(color = COLOR_MEDIA, fontWeight = FontWeight.SemiBold)
+    val rotulo = remember(tramos, rotulado, estiloRotulo) { rotulado?.let { medidor.measure(money(tramos[it].total), estiloRotulo) } }
+    val fondo = MaterialTheme.colorScheme.surface
 
     val detalle = elegido?.let { tramos.getOrNull(it) }?.let { t ->
         buildString {
@@ -203,11 +265,13 @@ internal fun GraficoColumnas(
         ) {
             val altoEtiqueta = ejeX.maxOf { it.size.height } + 8.dp.toPx()
             val base = size.height - altoEtiqueta
-            val techo = ejeY.first().size.height / 2f
+            // Arriba queda sitio para el importe aunque la columna llegue a la última marca
+            val techo = estiloRotulo.lineHeight.toPx() + 8.dp.toPx()
             val escala = (base - techo) / marcas.last().toFloat()
             marcas.forEachIndexed { i, marca ->
                 val y = base - marca.toFloat() * escala
-                drawLine(COLOR_REJILLA, Offset(margen, y), Offset(size.width, y), 1.dp.toPx())
+                if (i == 0) drawLine(COLOR_EJE, Offset(margen, y), Offset(size.width, y), 1.dp.toPx())
+                else discontinua(COLOR_GUIA, y, margen, 1.dp, 3.dp)
                 drawText(ejeY[i], topLeft = Offset(margen - 12 - ejeY[i].size.width, y - ejeY[i].size.height / 2f))
             }
 
@@ -222,24 +286,46 @@ internal fun GraficoColumnas(
                 if (i == elegido) drawRect(COLOR_REJILLA.copy(alpha = 0.6f), Offset(margen + hueco * i, techo), Size(hueco, base - techo))
                 val x = centro - (ancho * partes + separacion * (partes - 1)) / 2
                 if (comparar) columna(COLOR_ANTERIOR, x, ancho, (t.anterior ?: 0.0).toFloat() * escala, base)
-                columna(COLOR_ACTUAL, x + if (comparar) ancho + separacion else 0f, ancho, t.total.toFloat() * escala, base)
+                columna(if (i == mejor) COLOR_MEJOR else COLOR_ACTUAL, x + if (comparar) ancho + separacion else 0f, ancho, t.total.toFloat() * escala, base)
                 if (i % cada == 0) {
                     val izq = (centro - ejeX[i].size.width / 2f).coerceAtMost(size.width - ejeX[i].size.width)
                     drawText(ejeX[i], topLeft = Offset(izq, base + 8.dp.toPx()))
                 }
             }
+            referencia?.let { discontinua(COLOR_MEDIA, base - it.valor.toFloat() * escala, margen, 1.5.dp, 6.dp) }
+            if (rotulado != null && rotulo != null) {
+                val aire = 4.dp.toPx()
+                // Centrado en su propia columna, que con comparación es la de la derecha
+                val centro = margen + hueco * (rotulado + 0.5f) + if (comparar) (ancho + separacion) / 2 else 0f
+                val izq = (centro - rotulo.size.width / 2f).coerceIn(margen + aire, size.width - rotulo.size.width - aire)
+                val arriba = base - tramos[rotulado].total.toFloat() * escala - rotulo.size.height - aire
+                drawRoundRect(
+                    fondo, Offset(izq - aire, arriba - 1.dp.toPx()),
+                    Size(rotulo.size.width + aire * 2, rotulo.size.height + 2.dp.toPx()), CornerRadius(aire)
+                )
+                drawText(rotulo, topLeft = Offset(izq, arriba))
+            }
         }
-        if (comparar) {
+        if (comparar || referencia != null) {
             Spacer(Modifier.height(12.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Leyenda(COLOR_ANTERIOR, leyendaAnterior!!)
-                Leyenda(COLOR_ACTUAL, leyendaActual)
+                if (comparar) {
+                    Leyenda(COLOR_ANTERIOR, leyendaAnterior!!)
+                    Leyenda(COLOR_ACTUAL, leyendaActual)
+                }
+                referencia?.let {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Canvas(Modifier.size(22.dp, 12.dp)) { discontinua(COLOR_MEDIA, size.height / 2, 0f, 1.5.dp, 4.dp) }
+                        Spacer(Modifier.width(6.dp))
+                        TextoSuave("${it.nombre}: ${money(it.valor)}")
+                    }
+                }
             }
         }
     }
 }
 
-internal data class Parte(val nombre: String, val total: Double, val detalle: String, val color: Color)
+internal data class Parte(val nombre: String, val total: Double, val detalle: String, val color: Color, val icono: ImageVector? = null)
 
 /** Un todo repartido en trozos, con su porcentaje dentro y el importe debajo. */
 @Composable
@@ -265,13 +351,14 @@ internal fun BarraRepartida(partes: List<Parte>) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         partes.forEach { p ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(12.dp).background(p.color, RoundedCornerShape(3.dp)))
-                Spacer(Modifier.width(8.dp))
+                if (p.icono != null) Icon(p.icono, null, Modifier.size(22.dp), tint = p.color)
+                else Box(Modifier.size(12.dp).background(p.color, RoundedCornerShape(3.dp)))
+                Spacer(Modifier.width(if (p.icono != null) 12.dp else 8.dp))
                 Column(Modifier.weight(1f)) {
                     Text(p.nombre, style = MaterialTheme.typography.bodyLarge)
                     TextoSuave("${p.detalle}, ${porcentaje(p.total, total)} %")
                 }
-                Text(money(p.total), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                Text(money(p.total), style = MaterialTheme.typography.bodyLarge.cifras(), fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -286,23 +373,32 @@ internal fun ListaBarras(barras: List<Barra>, numerada: Boolean = false) {
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         barras.forEachIndexed { i, b ->
             Column {
-                Row(verticalAlignment = Alignment.Bottom) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (numerada) Text(
+                        "${i + 1}", Modifier.width(28.dp), style = MaterialTheme.typography.labelLarge.cifras(),
+                        fontWeight = if (i < 3) FontWeight.Bold else FontWeight.Normal,
+                        color = if (i < 3) COLOR_MEJOR else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Text(
-                        if (numerada) "${i + 1}. ${b.nombre}" else b.nombre,
+                        b.nombre,
                         Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.bodyLarge
                     )
                     Spacer(Modifier.width(12.dp))
                     TextoSuave(b.detalle)
                     Spacer(Modifier.width(12.dp))
-                    Text(b.texto, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        b.texto, Modifier.widthIn(min = 96.dp), textAlign = TextAlign.End,
+                        style = MaterialTheme.typography.bodyLarge.cifras(), fontWeight = FontWeight.SemiBold
+                    )
                 }
                 Spacer(Modifier.height(5.dp))
                 val parte = if (maximo <= 0) 0f else (b.valor / maximo).toFloat().coerceIn(0f, 1f)
-                Box(
-                    Modifier.fillMaxWidth(parte.coerceAtLeast(0.004f)).height(8.dp)
-                        .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp)).background(COLOR_ACTUAL)
-                )
+                val forma = RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp)
+                // El carril llega hasta el primero, para ver de un vistazo cuánto le falta a cada uno
+                Box(Modifier.padding(start = if (numerada) 28.dp else 0.dp).fillMaxWidth().height(6.dp).clip(forma).background(Color(0xFFEDF0F3))) {
+                    Box(Modifier.fillMaxWidth(parte.coerceAtLeast(0.004f)).fillMaxHeight().clip(forma).background(COLOR_ACTUAL))
+                }
             }
         }
     }
@@ -323,6 +419,8 @@ internal fun MapaCalor(mapa: List<List<Double>>, horas: IntRange) {
     val margen = (dias.maxOf { it.size.width } + 20).toFloat()
     val columnas = horas.count()
     val altoRotulo = rotulos.first().size.height + 12f
+    val estiloTope = MaterialTheme.typography.labelMedium.copy(color = Color.White, fontWeight = FontWeight.SemiBold)
+    val tope = remember(maximo, estiloTope) { medidor.measure(money(maximo), estiloTope) }
 
     Detalle(
         elegido?.let { (d, h) -> "${DIAS[d].replaceFirstChar { it.uppercase() }} de ${horas.first + h} a ${horas.first + h + 1} h: ${money(mapa[d][horas.first + h])} de media" },
@@ -354,6 +452,10 @@ internal fun MapaCalor(mapa: List<List<Double>>, horas: IntRange) {
                 val esquina = Offset(margen + ancho * h + hueco / 2, altoRotulo + alto * d + hueco / 2)
                 val tamano = Size(ancho - hueco, alto - hueco)
                 drawRoundRect(color, esquina, tamano, CornerRadius(3.dp.toPx()))
+                // El momento más fuerte lleva su importe, si cabe
+                if (maximo > 0 && valor == maximo && tope.size.width + 6.dp.toPx() <= tamano.width) drawText(
+                    tope, topLeft = esquina + Offset((tamano.width - tope.size.width) / 2, (tamano.height - tope.size.height) / 2)
+                )
                 if (elegido == d to h) drawRoundRect(
                     Color(0xFF191919), esquina, tamano, CornerRadius(3.dp.toPx()),
                     style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx())
@@ -371,23 +473,29 @@ internal fun MapaCalor(mapa: List<List<Double>>, horas: IntRange) {
     }
 }
 
-/** Filas de texto con la última columna a la derecha. [pesos] reparte el ancho. */
+/** Filas de texto con las cifras a la derecha. [pesos] reparte el ancho, [conTotal] destaca la última fila y [urgente] la cifra final de una. */
 @Composable
-internal fun Tabla(cabecera: List<String>, filas: List<List<String>>, pesos: List<Float>) {
+internal fun Tabla(cabecera: List<String>, filas: List<List<String>>, pesos: List<Float>, conTotal: Boolean = false, urgente: (Int) -> Boolean = { false }) {
     @Composable
-    fun fila(celdas: List<String>, titulo: Boolean) = Row(Modifier.fillMaxWidth().padding(vertical = 7.dp)) {
+    fun fila(celdas: List<String>, titulo: Boolean, fuerte: Boolean = false, aviso: Boolean = false) = Row(Modifier.fillMaxWidth().padding(vertical = 7.dp)) {
         celdas.forEachIndexed { i, texto ->
             Text(
                 texto, Modifier.weight(pesos[i]),
-                textAlign = if (i == 0) androidx.compose.ui.text.style.TextAlign.Start else androidx.compose.ui.text.style.TextAlign.End,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (titulo) FontWeight.SemiBold else FontWeight.Normal
+                textAlign = if (i == 0) TextAlign.Start else TextAlign.End,
+                style = if (titulo) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyMedium.cifras(),
+                fontWeight = if (fuerte || aviso && i == celdas.lastIndex) FontWeight.SemiBold else null,
+                color = when {
+                    titulo -> MaterialTheme.colorScheme.onSurfaceVariant
+                    aviso && i == celdas.lastIndex -> MaterialTheme.colorScheme.error
+                    else -> MaterialTheme.colorScheme.onSurface
+                }
             )
         }
     }
     fila(cabecera, true)
-    filas.forEach {
-        HorizontalDivider(color = COLOR_REJILLA)
-        fila(it, false)
+    filas.forEachIndexed { i, celdas ->
+        val total = conTotal && i == filas.lastIndex
+        HorizontalDivider(color = if (i == 0 || total) COLOR_EJE else COLOR_REJILLA)
+        fila(celdas, titulo = false, fuerte = total, aviso = urgente(i))
     }
 }

@@ -84,7 +84,6 @@ val appModule = module {
 
     single { ProductoService(get(), get()) }
     single { ProductoViewModel(get()) }
-    single { SupabaseStorageService(get()) }
 
     single { VentaService(get(), get()) }
     single { VentaViewModel(get()) }

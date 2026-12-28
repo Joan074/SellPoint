@@ -99,6 +99,6 @@ dependencies {
 // Cada proceso arranca su propio PostgreSQL embebido, así que las clases pueden ir en paralelo
 tasks.test {
     // Las variables de entorno tienen prioridad: sin esto los tests podrían usar una base de datos real
-    listOf("DB_URL", "DB_USER", "DB_PASSWORD", "ADMIN_PASSWORD").forEach { environment.remove(it) }
+    listOf("DB_URL", "DB_USER", "DB_PASSWORD", "ADMIN_PASSWORD", "SUPABASE_URL", "SUPABASE_SERVICE_KEY").forEach { environment.remove(it) }
     maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 3)
 }

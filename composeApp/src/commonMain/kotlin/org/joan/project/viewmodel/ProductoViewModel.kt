@@ -96,13 +96,13 @@ class ProductoViewModel(private val productoService: ProductoService) {
         }
     }
 
-    fun crearProducto(request: ProductoRequest, token: String, onSuccess: () -> Unit, onError: (String) -> Unit) {
+    fun crearProducto(request: ProductoRequest, token: String, onSuccess: (ProductoResponse) -> Unit, onError: (String) -> Unit) {
         if (token == DEMO_TOKEN) return onError(SIN_DEMO)
         scope.launch {
             try {
                 val creado = productoService.crearProducto(token, request)
                 _productos.update { it + creado }
-                onSuccess()
+                onSuccess(creado)
             } catch (e: Exception) {
                 onError(e.message ?: "Error al crear el producto")
             }
@@ -113,7 +113,7 @@ class ProductoViewModel(private val productoService: ProductoService) {
         id: Int,
         request: ProductoRequest,
         token: String,
-        onSuccess: () -> Unit,
+        onSuccess: (ProductoResponse) -> Unit,
         onError: (String) -> Unit
     ) {
         if (token == DEMO_TOKEN) return onError(SIN_DEMO)
@@ -121,11 +121,17 @@ class ProductoViewModel(private val productoService: ProductoService) {
             try {
                 val actualizado = productoService.actualizarProducto(id, token, request)
                 _productos.update { lista -> lista.map { if (it.id == id) actualizado else it } }
-                onSuccess()
+                onSuccess(actualizado)
             } catch (e: Exception) {
                 onError(e.message ?: "Error al actualizar el producto")
             }
         }
+    }
+
+    /** Pone la foto [jpeg], o quita la que haya si es null. */
+    suspend fun cambiarFoto(id: Int, jpeg: ByteArray?, token: String) {
+        val actualizado = if (jpeg == null) productoService.quitarFoto(id, token) else productoService.ponerFoto(id, token, jpeg)
+        _productos.update { lista -> lista.map { if (it.id == id) actualizado else it } }
     }
 
     fun eliminarProducto(

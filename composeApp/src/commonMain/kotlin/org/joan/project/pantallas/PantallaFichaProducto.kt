@@ -29,8 +29,8 @@ import org.joan.project.pantallas.cobrar.importeEditable
 import org.joan.project.pantallas.productos.*
 import org.joan.project.scanner.EscuchaLector
 import org.joan.project.scanner.LectorCodigos
-import org.joan.project.service.SupabaseStorageService
 import org.joan.project.service.imagenBitmapDeBytes
+import org.joan.project.service.prepararFoto
 import org.joan.project.service.seleccionarImagenBytes
 import org.joan.project.ui.ProductoImagen
 import org.joan.project.viewmodel.CategoriaViewModel
@@ -53,24 +53,31 @@ private fun ProductoResponse.aFicha() = Ficha(
     Opcion(categoria.id, categoria.nombre), Opcion(proveedor.id, proveedor.nombre)
 )
 
-/** Alta de un producto, o edición si se indica [producto]. */
+/** Lo que se hará con la foto al guardar. */
+private sealed interface CambioFoto {
+    class Poner(val jpeg: ByteArray, val vista: ImageBitmap) : CambioFoto
+    data object Quitar : CambioFoto
+}
+
+/** Alta de un producto, o edición si se indica [productoInicial]. */
 @Composable
 fun PantallaFichaProducto(
-    producto: ProductoResponse? = null,
+    productoInicial: ProductoResponse? = null,
     codigoInicial: String? = null,
     productoViewModel: ProductoViewModel = koinInject(),
     categoriaViewModel: CategoriaViewModel = koinInject(),
     proveedorViewModel: ProveedorViewModel = koinInject(),
-    supabaseStorageService: SupabaseStorageService = koinInject(),
     lector: LectorCodigos = remember { LectorCodigos() },
+    elegirFoto: suspend () -> ByteArray? = ::seleccionarImagenBytes,
     token: String,
     onGuardado: () -> Unit,
     onVolverClick: () -> Unit
 ) {
+    // Al crear uno pasa a ser el recién creado, para que reintentar la foto no lo cree dos veces
+    var producto by remember { mutableStateOf(productoInicial) }
     var ficha by remember { mutableStateOf(producto?.aFicha() ?: Ficha(codigo = codigoInicial.orEmpty())) }
-    var imagenUrl by remember { mutableStateOf(producto?.imagenUrl) }
-    var imagenBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
-    var subiendoImagen by remember { mutableStateOf(false) }
+    var foto by remember { mutableStateOf<CambioFoto?>(null) }
+    var preparandoFoto by remember { mutableStateOf(false) }
 
     val productos by productoViewModel.productos.collectAsState()
     val categorias by categoriaViewModel.categorias.collectAsState()
@@ -113,7 +120,7 @@ fun PantallaFichaProducto(
         error = null
         val categoria = ficha.categoria
         val proveedor = ficha.proveedor
-        if (guardando || subiendoImagen) return
+        if (guardando || preparandoFoto) return
         if (ficha.nombre.isBlank() || precio == null || stock == null || categoria == null || proveedor == null ||
             otroConEseCodigo != null
         ) {
@@ -127,31 +134,38 @@ fun PantallaFichaProducto(
             codigoBarras = codigo.ifEmpty { null },
             categoriaId = categoria.id,
             proveedorId = proveedor.id,
-            imagenUrl = imagenUrl,
             ivaPorcentaje = ficha.iva,
             stockAnterior = producto?.stock
         )
         guardando = true
-        val alGuardar: () -> Unit = { scope.launch { guardando = false; onGuardado() } }
+        val alGuardar: (ProductoResponse) -> Unit = { guardado ->
+            scope.launch {
+                producto = guardado
+                ficha = ficha.copy(stock = guardado.stock.toString())
+                val fallo = foto?.let { cambio ->
+                    runCatching { productoViewModel.cambiarFoto(guardado.id, (cambio as? CambioFoto.Poner)?.jpeg, token) }.exceptionOrNull()
+                }
+                guardando = false
+                if (fallo == null) onGuardado()
+                else error = "El producto está guardado, pero la foto no se ha podido cambiar. ${fallo.message.orEmpty()}".trim()
+            }
+        }
         val alFallar: (String) -> Unit = { scope.launch { guardando = false; error = it } }
-        if (producto == null) productoViewModel.crearProducto(peticion, token, alGuardar, alFallar)
-        else productoViewModel.actualizarProducto(producto.id, peticion, token, alGuardar, alFallar)
+        val actual = producto
+        if (actual == null) productoViewModel.crearProducto(peticion, token, alGuardar, alFallar)
+        else productoViewModel.actualizarProducto(actual.id, peticion, token, alGuardar, alFallar)
     }
 
     fun elegirImagen() {
         scope.launch {
-            val bytes = seleccionarImagenBytes() ?: return@launch
-            imagenBitmap = imagenBitmapDeBytes(bytes)
-            subiendoImagen = true
+            val bytes = elegirFoto() ?: return@launch
+            preparandoFoto = true
             error = null
-            try {
-                imagenUrl = withContext(Dispatchers.IO) { supabaseStorageService.subirImagen(bytes) }
-            } catch (e: Exception) {
-                error = "Error al subir imagen: ${e.message}"
-                imagenBitmap = null
-            } finally {
-                subiendoImagen = false
+            val nueva = withContext(Dispatchers.Default) {
+                prepararFoto(bytes)?.let { jpeg -> imagenBitmapDeBytes(jpeg)?.let { CambioFoto.Poner(jpeg, it) } }
             }
+            if (nueva != null) foto = nueva else error = "No se puede leer esa imagen. Prueba con una JPG o PNG."
+            preparandoFoto = false
         }
     }
 
@@ -231,7 +245,14 @@ fun PantallaFichaProducto(
                             )
                             TextButton(onClick = { nuevoProveedor = true }) { Text("Crear otro proveedor") }
                         }
-                        Bloque { Foto(imagenBitmap, imagenUrl, subiendoImagen, ::elegirImagen) }
+                        Bloque {
+                            val url = producto?.imagenUrl?.ifBlank { null }
+                            Foto(
+                                foto, url, ocupada = preparandoFoto || guardando, onElegir = ::elegirImagen,
+                                // Si aún no hay ninguna guardada basta con olvidar la elegida
+                                onQuitar = { foto = if (url == null) null else CambioFoto.Quitar }
+                            )
+                        }
                     }
                 }
 
@@ -251,7 +272,7 @@ fun PantallaFichaProducto(
                     OutlinedButton(onClick = onVolverClick, enabled = !guardando, modifier = Modifier.height(48.dp)) {
                         Text("Cancelar")
                     }
-                    Button(onClick = ::guardar, enabled = !guardando && !subiendoImagen, modifier = Modifier.height(48.dp)) {
+                    Button(onClick = ::guardar, enabled = !guardando && !preparandoFoto, modifier = Modifier.height(48.dp)) {
                         Text(
                             when {
                                 guardando -> "Guardando…"
@@ -338,17 +359,24 @@ private fun Campo(
     modifier = modifier.fillMaxWidth()
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Foto(elegida: ImageBitmap?, url: String?, subiendo: Boolean, onElegir: () -> Unit) {
+private fun Foto(cambio: CambioFoto?, url: String?, ocupada: Boolean, onElegir: () -> Unit, onQuitar: () -> Unit) {
     val tamano = Modifier.fillMaxWidth().height(160.dp).clip(MaterialTheme.shapes.small)
+    val guardada = url.takeIf { cambio == null }
     when {
-        elegida != null -> Image(elegida, "Foto del producto", tamano, contentScale = ContentScale.Fit)
-        !url.isNullOrBlank() -> ProductoImagen(url, "Foto del producto", tamano, ContentScale.Fit)
+        cambio is CambioFoto.Poner -> Image(cambio.vista, "Foto del producto", tamano, contentScale = ContentScale.Fit)
+        guardada != null -> ProductoImagen(guardada, "Foto del producto", tamano, ContentScale.Fit)
     }
-    val hayFoto = elegida != null || !url.isNullOrBlank()
-    OutlinedButton(onClick = onElegir, enabled = !subiendo) {
-        Text(if (subiendo) "Subiendo…" else if (hayFoto) "Cambiar la foto" else "Añadir una foto")
+    val hayFoto = cambio is CambioFoto.Poner || guardada != null
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = onElegir, enabled = !ocupada) { Text(if (hayFoto) "Cambiar la foto" else "Añadir una foto") }
+        if (hayFoto) TextButton(onClick = onQuitar, enabled = !ocupada) { Text("Quitar la foto") }
     }
+    if (cambio != null) Text(
+        if (cambio is CambioFoto.Quitar) "La foto se quitará al guardar." else "La foto se subirá al guardar.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
 }
 
 @Composable

@@ -87,7 +87,7 @@ fun AppPrincipal(
                         onEditarProductoClick = { pantalla = Pantalla.Editar(it) }
                     )
                     is Pantalla.Crear, is Pantalla.Editar -> PantallaFichaProducto(
-                        producto = (actual as? Pantalla.Editar)?.producto,
+                        productoInicial = (actual as? Pantalla.Editar)?.producto,
                         codigoInicial = (actual as? Pantalla.Crear)?.codigoBarras,
                         token = authViewModel.token.value ?: "",
                         productoViewModel = productoViewModel,

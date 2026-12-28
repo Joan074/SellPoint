@@ -40,7 +40,8 @@ fun Application.module() {
         proveedorRepo = ProveedorRepository(),
         reporteRepo = ReporteRepository(ventaRepo),
         cajaRepo = CajaRepository(),
-        tokenRepo = tokenRepo
+        tokenRepo = tokenRepo,
+        fotos = FotosStorage.cargar()
     )
 
     launch {

@@ -5,11 +5,26 @@ import io.ktor.server.application.*
 import io.ktor.server.request.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
+import io.ktor.utils.io.*
+import io.ktor.utils.io.core.*
+import org.joan.project.FotosStorage
 import org.joan.project.db.entidades.*
 import org.joan.project.db.repositories.*
 import org.joan.project.exigirAdmin
 
-fun Route.rutasProductos(productoRepo: ProductoRepository) = route("/producto") {
+private const val FOTO_MAXIMA = 3 * 1024 * 1024
+
+/** La foto que llega en el cuerpo, sin leer nunca más de lo permitido. */
+private suspend fun ApplicationCall.fotoJpeg(): ByteArray {
+    val bytes = receiveChannel().readRemaining(FOTO_MAXIMA + 1L).readBytes()
+    require(bytes.size <= FOTO_MAXIMA) { "La foto pesa demasiado" }
+    require(bytes.size > 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()) {
+        "La foto tiene que ser JPG"
+    }
+    return bytes
+}
+
+fun Route.rutasProductos(productoRepo: ProductoRepository, fotos: FotosStorage) = route("/producto") {
     get { call.respond(productoRepo.getAll()) }
     get("/buscar") {
         call.respond(productoRepo.buscarProductosPorNombre(call.request.queryParameters["term"] ?: ""))
@@ -30,6 +45,27 @@ fun Route.rutasProductos(productoRepo: ProductoRepository) = route("/producto") 
         call.exigirAdmin()
         call.respond(productoRepo.cambiar(call.receive()))
     }
+    put("/{id}/imagen") {
+        call.exigirAdmin()
+        val id = call.idParam()
+        productoRepo.getById(id).oNoEncontrado("Producto")
+        val nueva = fotos.subir(call.fotoJpeg())
+        val anterior = try {
+            productoRepo.cambiarFoto(id, nueva)
+        } catch (e: Exception) {
+            fotos.borrar(nueva)
+            throw e
+        }
+        anterior?.let { fotos.borrar(it) }
+        call.respond(productoRepo.getById(id).oNoEncontrado("Producto"))
+    }
+    delete("/{id}/imagen") {
+        call.exigirAdmin()
+        val id = call.idParam()
+        productoRepo.getById(id).oNoEncontrado("Producto")
+        productoRepo.cambiarFoto(id, null)?.let { fotos.borrar(it) }
+        call.respond(productoRepo.getById(id).oNoEncontrado("Producto"))
+    }
     put("/{id}/precio") {
         call.exigirAdmin()
         productoRepo.actualizarPrecio(call.idParam(), call.receive<PrecioUpdateRequest>().precio)
@@ -45,7 +81,9 @@ fun Route.rutasProductos(productoRepo: ProductoRepository) = route("/producto") 
     }
     delete("/{id}") {
         call.exigirAdmin()
-        productoRepo.delete(call.idParam()).oNoEncontrado("Producto")
+        val id = call.idParam()
+        productoRepo.delete(id).oNoEncontrado("Producto")
+        productoRepo.cambiarFoto(id, null)?.let { fotos.borrar(it) }
         call.respond(mapOf("mensaje" to "Producto eliminado"))
     }
 }

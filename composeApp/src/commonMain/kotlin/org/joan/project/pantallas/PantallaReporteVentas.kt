@@ -48,6 +48,7 @@ fun PantallaReporteVentas(
 
     var periodo by remember { mutableStateOf(ahora().let { Periodo.de(TipoPeriodo.SEMANA, it.date, it) }) }
     var pestana by remember { mutableStateOf(Pestana.RESUMEN) }
+    var sacandoLista by remember { mutableStateOf(false) }
     var eligiendoFechas by remember { mutableStateOf(false) }
     var intento by remember { mutableStateOf(0) }
     var cargado by remember { mutableStateOf<Cargado?>(null) }
@@ -126,11 +127,17 @@ fun PantallaReporteVentas(
         onElegir = { desde, hasta -> eligiendoFechas = false; periodo = Periodo.entre(desde, hasta, ahora()) }
     )
 
+    if (sacandoLista) DialogoListaPdf(
+        inicial = periodo, ahora = ::ahora,
+        consultar = { ventaViewModel.consultar(token.orEmpty(), it.desde, it.hasta) },
+        negocio = negocio.nombre, onCerrar = { sacandoLista = false }
+    )
+
     fun exportar(informe: Informe) {
         errorAccion = null
         val ruta = seleccionarRutaPdf() ?: return
         try {
-            generarPdfReporte(ruta, negocio.nombre, informe, ventas)
+            generarPdfReporte(ruta, negocio.nombre, informe)
             abrirArchivoConViewer(File(ruta))
         } catch (e: Exception) {
             errorAccion = "No se ha podido guardar el PDF. Si lo tienes abierto, ciérralo y prueba otra vez."
@@ -144,12 +151,15 @@ fun PantallaReporteVentas(
             Row(Modifier.padding(start = 8.dp, end = margen, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onVolverClick) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
                 Text("Reportes", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                // En Ventas se saca la lista, con sus propias fechas; en las demás, el informe que se está viendo
+                val lista = pestana == Pestana.VENTAS
                 if (pdfDisponible) OutlinedButton(
-                    onClick = { informe?.let(::exportar) }, enabled = ventas.isNotEmpty(), shape = MaterialTheme.shapes.small
+                    onClick = { if (lista) sacandoLista = true else informe?.let(::exportar) },
+                    enabled = lista || ventas.isNotEmpty(), shape = MaterialTheme.shapes.small
                 ) {
                     Icon(Icons.Default.PictureAsPdf, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Guardar PDF")
+                    Text(if (lista) "Lista en PDF" else "Guardar PDF")
                 }
             }
 
@@ -213,7 +223,7 @@ fun PantallaReporteVentas(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SelectorPeriodo(periodo: Periodo, modifier: Modifier, onTipo: (TipoPeriodo) -> Unit, onMover: (Int) -> Unit) =
+internal fun SelectorPeriodo(periodo: Periodo, modifier: Modifier, onTipo: (TipoPeriodo) -> Unit, onMover: (Int) -> Unit) =
     FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.Center) {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TipoPeriodo.entries.forEach { FilterChip(periodo.tipo == it, { onTipo(it) }, { Text(it.nombre) }) }
@@ -235,7 +245,7 @@ private fun SelectorPeriodo(periodo: Periodo, modifier: Modifier, onTipo: (TipoP
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DialogoFechas(hoy: LocalDate, onCerrar: () -> Unit, onElegir: (LocalDate, LocalDate) -> Unit) {
+internal fun DialogoFechas(hoy: LocalDate, onCerrar: () -> Unit, onElegir: (LocalDate, LocalDate) -> Unit) {
     // El calendario trabaja con días en UTC
     fun Long.fecha() = Instant.fromEpochMilliseconds(this).toLocalDateTime(TimeZone.UTC).date
     val estado = rememberDateRangePickerState(

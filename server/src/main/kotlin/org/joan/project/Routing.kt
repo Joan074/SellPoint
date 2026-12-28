@@ -17,7 +17,8 @@ fun Application.configureRouting(
     proveedorRepo: ProveedorRepository,
     reporteRepo: ReporteRepository,
     cajaRepo: CajaRepository,
-    tokenRepo: TokenRepository
+    tokenRepo: TokenRepository,
+    fotos: FotosStorage
 ) {
     routing {
         get("/") { call.respondText("SellPoint API v1.0") }
@@ -29,7 +30,7 @@ fun Application.configureRouting(
             rutasVentas(ventaRepo)
             rutasCaja(cajaRepo)
             rutasClientes(clienteRepo)
-            rutasProductos(productoRepo)
+            rutasProductos(productoRepo, fotos)
             rutasCategorias(categoriaRepo)
             rutasProveedores(proveedorRepo)
             rutasEmpleados(empleadoRepo)

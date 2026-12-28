@@ -174,6 +174,17 @@ class ProductoRepository {
         } > 0
     }
 
+    /** Pone o quita la foto y devuelve la anterior si ya no la usa nadie y se puede borrar. */
+    suspend fun cambiarFoto(id: Int, url: String?): String? = dbQuery {
+        val fila = Productos.select { Productos.id eq id }.forUpdate().singleOrNull()
+            ?: throw NoEncontradoException("Producto no encontrado")
+        Productos.update({ Productos.id eq id }) { it[imagenUrl] = url }
+        fila[Productos.imagenUrl]?.takeIf { anterior ->
+            anterior != url && Productos.select { Productos.imagenUrl eq anterior }.empty() &&
+                Categorias.select { Categorias.imagenUrl eq anterior }.empty()
+        }
+    }
+
     suspend fun delete(id: Int): Boolean = dbQuery {
         Productos.update({ Productos.id eq id }) {
             it[activo] = false

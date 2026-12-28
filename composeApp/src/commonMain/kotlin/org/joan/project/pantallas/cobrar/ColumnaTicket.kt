@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /** Tickets abiertos, cliente y líneas del ticket activo. [onReabrir] es null si no hay venta que reabrir. */
@@ -142,7 +143,7 @@ internal fun ColumnScope.ColumnaTicket(
                 state = lista,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 itemsIndexed(ticket.lineas) { idx, l ->
                     LineaCarrito(
@@ -188,7 +189,7 @@ private fun LineaCarrito(
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(10.dp),
+                .padding(start = 12.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
@@ -204,22 +205,19 @@ private fun LineaCarrito(
                             modifier = Modifier.size(16.dp)
                         )
                     }
-                    Text(nombre, fontWeight = FontWeight.SemiBold)
+                    Text(nombre, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(money(precio))
-                    Spacer(Modifier.width(10.dp))
-                    AssistChip(onClick = {}, label = { Text("Stock $stock") })
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(money(precio), style = MaterialTheme.typography.bodySmall)
+                    Text("Stock $stock", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                IconButton(onClick = onMenos) { Icon(Icons.Default.Remove, null) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val boton = Modifier.size(40.dp)
+                IconButton(onClick = onMenos, modifier = boton) { Icon(Icons.Default.Remove, null) }
                 Text(cantidad.toString(), style = MaterialTheme.typography.titleMedium)
-                IconButton(onClick = onMas) { Icon(Icons.Default.Add, null) }
-                IconButton(onClick = onEliminar) {
+                IconButton(onClick = onMas, modifier = boton) { Icon(Icons.Default.Add, null) }
+                IconButton(onClick = onEliminar, modifier = boton) {
                     Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error)
                 }
             }

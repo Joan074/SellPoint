@@ -15,12 +15,14 @@ import org.joan.project.pantallas.Pantalla
 import org.joan.project.pantallas.productos.*
 import org.joan.project.pantallas.reportes.*
 import org.joan.project.scanner.LectorCodigos
+import org.joan.project.service.prepararFoto
 import org.joan.project.util.ServerConfig
 import org.joan.project.viewmodel.*
 import org.joan.project.visual.SellPointTheme
 import org.joan.project.visual.generarPdfCierre
 import org.joan.project.visual.generarPdfCierres
 import org.joan.project.visual.generarPdfReporte
+import org.joan.project.visual.generarPdfVentas
 import org.koin.core.context.startKoin
 import org.koin.dsl.module
 import java.net.InetSocketAddress
@@ -253,11 +255,67 @@ class PantallasTest {
             val archivo = java.io.File.createTempFile("reporte", ".pdf")
             try {
                 val e = Estadisticas(lista)
-                generarPdfReporte(archivo.path, "Tienda", Informe(mes, e, e, PRODUCTOS_DEMO), lista)
+                generarPdfReporte(archivo.path, "Tienda", Informe(mes, e, e, PRODUCTOS_DEMO))
                 assertEquals("%PDF", archivo.readBytes().decodeToString(0, 4))
             } finally {
                 archivo.delete()
             }
+        }
+    }
+
+    /** Un año de ventas inventadas: [porDia] cada día. */
+    private fun ventasDeUnAnio(porDia: Int): List<VentaResponse> {
+        val base = VENTAS_DEMO.first { !it.anulada }
+        return (0 until 365).flatMap { d ->
+            val dia = LocalDate(2026, 1, 1).plus(d, DateTimeUnit.DAY)
+            (0 until porDia).map { base.copy(id = d * 100 + it, fecha = "${dia}T10:${"$it".padStart(2, '0')}:00") }
+        }
+    }
+
+    @Test
+    fun `la lista de ventas avisa de las paginas que ocupara`() {
+        val archivo = java.io.File.createTempFile("lista", ".pdf")
+        try {
+            for (lista in listOf(ventasDeUnAnio(20), ventasDeUnAnio(1), ventasDeUnAnio(20).take(300), ventasDeUnAnio(5).take(5))) {
+                generarPdfVentas(archivo.path, "Tienda", "Del 1 ene 2026 al 31 dic 2026", lista)
+                val reales = com.lowagie.text.pdf.PdfReader(archivo.path).run { numberOfPages.also { close() } }
+                val avisadas = paginasLista(lista)
+                assertTrue(kotlin.math.abs(reales - avisadas) <= maxOf(1, reales / 7), "avisa de $avisadas y salen $reales")
+            }
+        } finally {
+            archivo.delete()
+        }
+        assertEquals("No hay ventas en estas fechas.", resumenLista(emptyList()))
+    }
+
+    @Test
+    fun `la lista en PDF se saca de las fechas elegidas en su propia ventana`() {
+        val ahora = LocalDateTime(2026, 12, 28, 19, 30)
+        val archivo = java.io.File.createTempFile("lista", ".pdf")
+        val pedidos = mutableListOf<Rango>()
+        var abierto: java.io.File? = null
+        var cerrada = false
+        try {
+            pantalla({
+                DialogoListaPdf(
+                    Periodo.de(TipoPeriodo.SEMANA, ahora.date, ahora), { ahora },
+                    consultar = { pedidos += it; if (pedidos.size == 1) emptyList() else ventasDeUnAnio(2) },
+                    negocio = "Tienda", onCerrar = { cerrada = true }, elegirRuta = { archivo.path }, abrir = { abierto = it }
+                )
+            }) {
+                esperar(hasText("No hay ventas en estas fechas."))
+                onNodeWithText("Guardar lista").assertIsNotEnabled()
+                pulsar(onNodeWithText("Año"))
+                esperar(hasText("730 ventas", substring = true))
+                pulsar(onNodeWithText("Guardar lista"))
+                repeat(200) { if (!cerrada) { mainClock.advanceTimeBy(100); Thread.sleep(20) } }
+                assertTrue(cerrada)
+            }
+            assertEquals(Rango(LocalDate(2026, 1, 1), LocalDate(2026, 12, 28)), pedidos.last())
+            assertEquals(archivo.path, abierto?.path)
+            assertEquals("%PDF", archivo.readBytes().decodeToString(0, 4))
+        } finally {
+            archivo.delete()
         }
     }
 
@@ -514,6 +572,80 @@ class PantallasTest {
 
     private val loginDeAna = 200 to
         """{"token":"token-ana","expiracion":"","empleado":{"id":7,"nombre":"Ana","usuario":"ana","rol":"CAJERO"}}"""
+
+    /** Una foto de 1200 × 600 con la mitad izquierda roja y la derecha azul, girada como las de un móvil si se pide. */
+    private fun fotoDePrueba(formato: org.jetbrains.skia.EncodedImageFormat, orientacion: Int? = null): ByteArray {
+        val lienzo = org.jetbrains.skia.Surface.makeRasterN32Premul(1200, 600)
+        fun mitad(x: Float, tinta: Int) = lienzo.canvas.drawRect(
+            org.jetbrains.skia.Rect.makeXYWH(x, 0f, 600f, 600f), org.jetbrains.skia.Paint().apply { color = tinta }
+        )
+        mitad(0f, org.jetbrains.skia.Color.RED)
+        mitad(600f, org.jetbrains.skia.Color.BLUE)
+        val bytes = lienzo.makeImageSnapshot().encodeToData(formato, 90)!!.bytes
+        if (orientacion == null) return bytes
+        val exif = byteArrayOf(0xFF.toByte(), 0xE1.toByte(), 0, 34) + "Exif".toByteArray() + byteArrayOf(0, 0) + "MM".toByteArray() +
+            byteArrayOf(0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, orientacion.toByte(), 0, 0, 0, 0, 0, 0)
+        return bytes.copyOfRange(0, 2) + exif + bytes.copyOfRange(2, bytes.size)
+    }
+
+    @Test
+    fun `las fotos se reducen, se enderezan y salen en JPG`() {
+        fun preparada(bytes: ByteArray) = javax.imageio.ImageIO.read(prepararFoto(bytes)!!.inputStream())
+        fun esRojo(rgb: Int) = (rgb shr 16 and 0xFF) > 200 && (rgb and 0xFF) < 60
+        for (formato in listOf("JPEG", "PNG", "WEBP")) {
+            val foto = preparada(fotoDePrueba(org.jetbrains.skia.EncodedImageFormat.valueOf(formato)))
+            assertEquals(800 to 400, foto.width to foto.height, formato)
+            assertTrue(esRojo(foto.getRGB(100, 200)), formato)
+        }
+        // 6: hecha con el móvil en vertical, hay que girarla a la derecha y lo de la izquierda queda arriba
+        val girada = preparada(fotoDePrueba(org.jetbrains.skia.EncodedImageFormat.JPEG, orientacion = 6))
+        assertEquals(400 to 800, girada.width to girada.height)
+        assertTrue(esRojo(girada.getRGB(200, 100)))
+        assertFalse(esRojo(girada.getRGB(200, 700)))
+        assertNull(prepararFoto("no es una foto".toByteArray()))
+    }
+
+    @Test
+    fun `si la foto falla el producto no se crea dos veces y se puede reintentar`() {
+        val nuevo = PRODUCTOS_DEMO.first().copy(id = 900, stock = 5)
+        val json = Json.encodeToString(ProductoResponse.serializer(), nuevo)
+        var averiado = true
+        conServidorFalso({ ruta ->
+            when {
+                ruta == "/auth/login" -> loginDeAdmin
+                ruta == "/producto/900/imagen" && averiado -> 503 to """{"codigo":503,"mensaje":"Falta la clave"}"""
+                ruta.startsWith("/producto") -> 200 to json
+                else -> 200 to "[]"
+            }
+        }) {
+            recibido.clear()
+            var guardado = false
+            pantalla({
+                PantallaFichaProducto(
+                    PRODUCTOS_DEMO.first().copy(imagenUrl = null), token = "token-ana", onGuardado = { guardado = true }, onVolverClick = {},
+                    elegirFoto = { fotoDePrueba(org.jetbrains.skia.EncodedImageFormat.PNG) }
+                )
+            }) {
+                esperar(hasText("Añadir una foto"))
+                pulsar(onNodeWithText("Añadir una foto"))
+                esperar(hasText("La foto se subirá al guardar."))
+                assertTrue(recibido.isEmpty(), "no se sube nada hasta guardar")
+                pulsar(onNodeWithText("Quitar la foto"))
+                onNodeWithText("Añadir una foto").assertExists()
+                pulsar(onNodeWithText("Añadir una foto"))
+                esperar(hasText("La foto se subirá al guardar."))
+                pulsar(onNodeWithText("Guardar cambios"))
+                esperar(hasText("El producto está guardado, pero la foto no", substring = true))
+                assertFalse(guardado)
+                averiado = false
+                pulsar(onNodeWithText("Guardar cambios"))
+                repeat(100) { if (!guardado) { mainClock.advanceTimeBy(100); Thread.sleep(20) } }
+                assertTrue(guardado)
+            }
+            assertEquals(listOf("/producto/1", "/producto/900/imagen", "/producto/900", "/producto/900/imagen"), recibido.map { it.first })
+            assertTrue("\"stockAnterior\":5" in recibido[2].second && "\"stock\":5" in recibido[2].second, recibido[2].second)
+        }
+    }
 
     private val loginDeAdmin get() = 200 to loginDeAna.second.replace("CAJERO", "ADMIN")
 

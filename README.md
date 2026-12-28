@@ -231,6 +231,9 @@ JWT_SECRET=cambia_esto_por_un_secreto_seguro
 
 # Contraseña inicial del usuario 'admin' (mínimo 8 caracteres)
 ADMIN_PASSWORD=elige_una_contraseña
+
+# Clave secreta de Supabase, para guardar las fotos de los productos
+SUPABASE_SERVICE_KEY=
 ```
 
 > **Importante:** el archivo `.env` está en `.gitignore` y nunca debe subirse al repositorio.
@@ -262,6 +265,8 @@ Al iniciar, la aplicación pedirá usuario y contraseña. Si no hay servidor dis
 | `DB_PASSWORD` | Contraseña de la base de datos | `mi_contraseña` |
 | `JWT_SECRET` | Clave secreta para firmar los tokens JWT | `a3f8c2...` (cadena hex larga) |
 | `ADMIN_PASSWORD` | Contraseña inicial de `admin`. Obligatoria si aún no hay ningún administrador | |
+| `SUPABASE_SERVICE_KEY` | Clave secreta de Supabase para guardar las fotos en el bucket público `productos`. Sin ella todo funciona menos subir fotos | |
+| `SUPABASE_URL` | Solo si las fotos no están en el mismo proyecto de Supabase que la base de datos | `https://abc.supabase.co` |
 | `PORT` | Puerto del servidor (opcional, 8080 por defecto) | `8080` |
 
 ---
@@ -278,7 +283,7 @@ Los tests del servidor arrancan su propio PostgreSQL embebido: no hace falta Doc
 
 ## Despliegue
 
-`render.yaml` y `Dockerfile` permiten desplegar la API en Render desde **New → Blueprint**. Render pedirá `DB_URL`, `DB_USER`, `DB_PASSWORD` y `ADMIN_PASSWORD`, y generará `JWT_SECRET`. Al arrancar, el servidor crea las tablas y columnas que falten sin borrar datos.
+`render.yaml` y `Dockerfile` permiten desplegar la API en Render desde **New → Blueprint**. Render pedirá `DB_URL`, `DB_USER`, `DB_PASSWORD`, `ADMIN_PASSWORD` y `SUPABASE_SERVICE_KEY`, y generará `JWT_SECRET`. Al arrancar, el servidor crea las tablas y columnas que falten sin borrar datos.
 
 ---
 
