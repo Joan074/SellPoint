@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import org.joan.project.items.AvisoCarga
 import org.joan.project.db.entidades.ProductoResponse
 import org.joan.project.db.entidades.VentaResponse
 
@@ -49,7 +50,9 @@ fun PantallaInicio(
 
     // Dashboard
     ultimasVentasHoy: List<VentaResponse> = emptyList(),
-    productosBajoStock: List<ProductoResponse> = emptyList()
+    productosBajoStock: List<ProductoResponse> = emptyList(),
+    esAdmin: Boolean = false,
+    errorCarga: String? = null
 ) {
     Box(
         modifier = Modifier
@@ -86,6 +89,11 @@ fun PantallaInicio(
                     Spacer(Modifier.height(10.dp))
                 }
 
+                errorCarga?.let {
+                    AvisoCarga(it, onReintentar = onSincronizar)
+                    Spacer(Modifier.height(10.dp))
+                }
+
                 StatsRow(
                     totalProductos  = totalProductos,
                     valorInventario = valorInventario,
@@ -102,6 +110,7 @@ fun PantallaInicio(
                     onCrearProducto = onCrearProducto,
                     onNuevaVenta    = onNuevaVenta,
                     onSincronizar   = onSincronizar,
+                    esAdmin         = esAdmin,
                     isMobile        = isMobile
                 )
 
@@ -112,13 +121,15 @@ fun PantallaInicio(
                 Spacer(Modifier.height(12.dp))
 
                 // ── Menú (grid manual para poder usar verticalScroll) ──────────
-                val menuItems = remember {
-                    listOf(
+                val menuItems = remember(esAdmin) {
+                    listOfNotNull(
                         MenuItem("Cobrar",      "Nueva venta",           Icons.Default.PointOfSale,   Pantalla.Cobrar,        Color(0xFF00796B)),
                         MenuItem("Productos",   "Gestión y catálogo",    Icons.Default.Inventory,     Pantalla.Listado,       Color(0xFF1565C0)),
-                        MenuItem("Proveedores", "Compras y contactos",   Icons.Default.LocalShipping, Pantalla.Proveedores,   Color(0xFFE65100)),
+                        MenuItem("Proveedores", "Compras y contactos",   Icons.Default.LocalShipping, Pantalla.Proveedores,   Color(0xFFE65100)).takeIf { esAdmin },
                         MenuItem("Clientes",    "Fichas y fidelización", Icons.Default.Person,        Pantalla.Clientes,      Color(0xFF4527A0)),
-                        MenuItem("Reportes",    "Ventas y stock",        Icons.Default.BarChart,      Pantalla.ReporteVentas, Color(0xFF2E7D32)),
+                        MenuItem("Reportes",    "Estadísticas y ventas", Icons.Default.BarChart,      Pantalla.ReporteVentas, Color(0xFF2E7D32)),
+                        MenuItem("Cierre de caja", "Cuadrar el efectivo", Icons.Default.Payments,     Pantalla.CierreCaja,    Color(0xFF6D4C41)),
+                        MenuItem("Empleados",   "Cajeros y contraseñas", Icons.Default.Badge,         Pantalla.Empleados,     Color(0xFFAD1457)).takeIf { esAdmin },
                     )
                 }
 
@@ -631,6 +642,7 @@ private fun QuickActionsRow(
     onCrearProducto: () -> Unit,
     onNuevaVenta: () -> Unit,
     onSincronizar: () -> Unit,
+    esAdmin: Boolean,
     isMobile: Boolean = false
 ) {
     Row(
@@ -638,7 +650,7 @@ private fun QuickActionsRow(
         verticalAlignment     = Alignment.CenterVertically
     ) {
         AssistChip(onClick = onNuevaVenta,    label = { Text("Nueva venta") },    leadingIcon = { Icon(Icons.Default.PointOfSale, null, Modifier.size(16.dp)) })
-        AssistChip(onClick = onCrearProducto, label = { Text("Crear producto") }, leadingIcon = { Icon(Icons.Default.Add, null, Modifier.size(16.dp)) })
+        if (esAdmin) AssistChip(onClick = onCrearProducto, label = { Text("Crear producto") }, leadingIcon = { Icon(Icons.Default.Add, null, Modifier.size(16.dp)) })
         if (!isMobile) {
             AssistChip(onClick = onSincronizar, label = { Text("Sincronizar") }, leadingIcon = { Icon(Icons.Default.Sync, null, Modifier.size(16.dp)) })
         }

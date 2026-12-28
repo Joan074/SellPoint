@@ -1,19 +1,15 @@
 package org.joan.project.visual
 
+import com.lowagie.text.pdf.BaseFont
 import com.lowagie.text.*
 import com.lowagie.text.Image as PdfImage
 import com.lowagie.text.pdf.PdfWriter
-import org.joan.project.db.entidades.ProductoResponse
-import org.joan.project.db.entidades.VentaRequest
 import org.joan.project.db.entidades.VentaResponse
 import org.joan.project.viewmodel.DatosNegocio
 import java.awt.Desktop
 import java.io.File
 import java.io.FileOutputStream
 import java.time.LocalDateTime
-import kotlinx.datetime.Clock
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 
 // ── Carpeta temporal para tickets ─────────────────────────────────────────────
 
@@ -45,141 +41,6 @@ private val SEP_S = "-".repeat(W)
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-actual fun generarTicketPDF(
-    venta: VentaRequest,
-    productos: List<ProductoResponse>,
-    archivo: File,
-    nombreEmpleado: String,
-    negocio: DatosNegocio,
-    nombreCliente: String?
-) {
-    val pageHeight = (360f + venta.items.size * 14f).coerceAtLeast(500f)
-
-    val doc = Document(
-        Rectangle(226.77f, pageHeight),
-        8f, 8f, 10f, 10f
-    )
-    PdfWriter.getInstance(doc, FileOutputStream(archivo))
-    doc.open()
-
-    val fNeg   = Font(Font.HELVETICA, 12f, Font.BOLD)
-    val fSub   = Font(Font.HELVETICA,  7.5f)
-    val fM     = Font(Font.COURIER,    8f)
-    val fMB    = Font(Font.COURIER,    8f, Font.BOLD)
-    val fMSm   = Font(Font.COURIER,    7f)
-
-    val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
-    val fecha     = "%02d/%02d/%04d".format(now.dayOfMonth, now.monthNumber, now.year)
-    val hora      = "%02d:%02d".format(now.hour, now.minute)
-    val ticketNum = "T-%04d%02d%02d-%04d".format(
-        now.year, now.monthNumber, now.dayOfMonth,
-        (System.currentTimeMillis() % 10000).toInt()
-    )
-
-    fun p(txt: String, f: Font = fM, align: Int = Element.ALIGN_LEFT) =
-        Paragraph(txt, f).apply { alignment = align; spacingBefore = 0f; spacingAfter = 0f }
-
-    fun sp()   = p(" ", fMSm)
-    fun sepD() = p(SEP_D, fM)
-    fun sepS() = p(SEP_S, fM)
-
-    fun num(d: Double)    = "%.2f".format(d).replace(".", ",")
-    fun numNeg(d: Double) = "-${num(d)}"
-    fun totalLine(label: String, d: Double, neg: Boolean = false, f: Font = fM) {
-        val n = if (neg) numNeg(d) else num(d)
-        doc.add(p("${label.padEnd(W_LABEL)}${n.padStart(W_NUM)} \u20AC", f))
-    }
-
-    doc.add(sp())
-
-    negocio.logoPath?.let { path ->
-        runCatching {
-            val img = PdfImage.getInstance(path)
-            img.scaleToFit(60f, 60f)
-            img.alignment = PdfImage.ALIGN_CENTER
-            doc.add(img)
-            doc.add(sp())
-        }
-    }
-
-    doc.add(p(negocio.nombre,    fNeg, Element.ALIGN_CENTER))
-    doc.add(p(negocio.direccion, fSub, Element.ALIGN_CENTER))
-    doc.add(p("Tel: ${negocio.telefono}", fSub, Element.ALIGN_CENTER))
-    doc.add(p(negocio.cif,       fSub, Element.ALIGN_CENTER))
-    doc.add(sp())
-    doc.add(sepD())
-    doc.add(sp())
-
-    fun info(lbl: String, v: String) = p("${lbl.padEnd(9)}: $v", fM)
-    doc.add(info("Ticket",  ticketNum))
-    doc.add(info("Fecha",   "$fecha  $hora h"))
-    doc.add(info("Pago",    metodoStr(venta.metodoPago)))
-    if (nombreEmpleado.isNotBlank()) doc.add(info("Cajero", nombreEmpleado))
-    doc.add(info("Cliente", nombreCliente ?: "Cliente basico"))
-    doc.add(sp())
-    doc.add(sepS())
-    doc.add(sp())
-
-    doc.add(
-        p(
-            "DESCRIPCION".padEnd(W_DESC) +
-            "CANT".padStart(W_CANT) +
-            "PRECIO".padStart(W_PREC) +
-            "IMPORTE".padStart(W_IMPO),
-            fMB
-        )
-    )
-    doc.add(sepS())
-
-    var subtotalBruto = 0.0
-    venta.items.forEach { item ->
-        val prod  = productos.find { it.id == item.productoId } ?: return@forEach
-        val pu    = item.precioEspecial ?: prod.precio
-        val total = pu * item.cantidad
-        subtotalBruto += total
-
-        doc.add(
-            p(
-                prod.nombre.take(W_DESC).padEnd(W_DESC) +
-                item.cantidad.toString().padStart(W_CANT) +
-                num(pu).padStart(W_PREC) +
-                num(total).padStart(W_IMPO),
-                fM
-            )
-        )
-    }
-
-    doc.add(sepS())
-    doc.add(sp())
-
-    val descuento     = venta.descuento.coerceAtLeast(0.0)
-    val totalConDesc  = (subtotalBruto - descuento).coerceAtLeast(0.0)
-    val baseImponible = totalConDesc / 1.21
-    val cuotaIva      = totalConDesc - baseImponible
-
-    if (descuento > 0.0) {
-        totalLine("Subtotal", subtotalBruto)
-        totalLine("Descuento", descuento, neg = true)
-    }
-    totalLine("Base imponible", baseImponible)
-    totalLine("IVA 21%", cuotaIva)
-    doc.add(sp())
-    doc.add(sepD())
-
-    doc.add(p("${"TOTAL".padEnd(W_LABEL)}${num(totalConDesc).padStart(W_NUM)} \u20AC", fMB))
-
-    doc.add(sepD())
-    doc.add(sp())
-
-    doc.add(p("*** Gracias por su compra ***", fMB,  Element.ALIGN_CENTER))
-    doc.add(sp())
-    doc.add(p("Conserve este ticket para",     fMSm, Element.ALIGN_CENTER))
-    doc.add(p("cambios y devoluciones",         fMSm, Element.ALIGN_CENTER))
-    doc.add(sp())
-
-    doc.close()
-}
-
 private fun metodoStr(m: String) = when (m.uppercase()) {
     "EFECTIVO" -> "Efectivo"
     "TARJETA"  -> "Tarjeta bancaria"
@@ -192,7 +53,7 @@ actual fun generarTicketPDF(
     archivo: File,
     negocio: DatosNegocio
 ) {
-    val pageHeight = (360f + venta.items.size * 14f).coerceAtLeast(500f)
+    val pageHeight = (420f + venta.items.size * 14f).coerceAtLeast(500f)
     val doc = Document(
         Rectangle(226.77f, pageHeight),
         8f, 8f, 10f, 10f
@@ -202,8 +63,11 @@ actual fun generarTicketPDF(
 
     val fNeg  = Font(Font.HELVETICA, 12f, Font.BOLD)
     val fSub  = Font(Font.HELVETICA,  7.5f)
-    val fM    = Font(Font.COURIER,    8f)
-    val fMB   = Font(Font.COURIER,    8f, Font.BOLD)
+    // CP1252 incluye el €; sin él, las líneas de totales cambian de fuente y se desalinean
+    val courier  = BaseFont.createFont(BaseFont.COURIER, BaseFont.CP1252, BaseFont.NOT_EMBEDDED)
+    val courierB = BaseFont.createFont(BaseFont.COURIER_BOLD, BaseFont.CP1252, BaseFont.NOT_EMBEDDED)
+    val fM    = Font(courier,         8f)
+    val fMB   = Font(courierB,        8f)
     val fMSm  = Font(Font.COURIER,    7f)
 
     val (fecha, hora) = try {
@@ -280,17 +144,24 @@ actual fun generarTicketPDF(
     doc.add(sepS())
     doc.add(sp())
 
-    val descuento = (venta.subtotal + venta.iva - venta.total).coerceAtLeast(0.0)
-    if (descuento > 0.01) {
-        totalLine("Subtotal s/ descuento", venta.subtotal + descuento)
-        totalLine("Descuento", descuento, neg = true)
+    if (venta.descuento > 0.0) {
+        totalLine("Subtotal", venta.total + venta.descuento)
+        totalLine("Descuento", venta.descuento, neg = true)
     }
-    totalLine("Base imponible", venta.subtotal)
-    totalLine("IVA", venta.iva)
+    if (venta.desgloseIva.isEmpty()) {
+        totalLine("Base imponible", venta.subtotal)
+        totalLine("IVA", venta.iva)
+    } else venta.desgloseIva.forEach { d ->
+        val tipo = "%.2f".format(d.porcentaje).replace(',', '.').trimEnd('0').trimEnd('.')
+        totalLine("Base imponible $tipo%", d.base)
+        totalLine("IVA $tipo%", d.cuota)
+    }
     doc.add(sp())
     doc.add(sepD())
     doc.add(p("${"TOTAL".padEnd(W_LABEL)}${num(venta.total).padStart(W_NUM)} \u20AC", fMB))
     doc.add(sepD())
+    if (venta.anulada) doc.add(p("*** VENTA ANULADA ***", fMB, Element.ALIGN_CENTER))
+    if (venta.devuelto > 0.0) totalLine("Devuelto", venta.devuelto, neg = true)
     doc.add(sp())
 
     doc.add(p("*** Gracias por su compra ***", fMB,  Element.ALIGN_CENTER))

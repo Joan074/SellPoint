@@ -16,6 +16,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import org.joan.project.db.entidades.ClienteRequest
 import org.joan.project.db.entidades.ClienteResponse
 import org.joan.project.viewmodel.AuthViewModel
 import org.joan.project.viewmodel.ClienteViewModel
@@ -29,6 +31,24 @@ fun PantallaClientes(
 ) {
     val token    = authViewModel.token.value
     val clientes by clienteViewModel.clientes.collectAsState()
+
+    val cargando by clienteViewModel.cargando.collectAsState()
+    val error    by clienteViewModel.error.collectAsState()
+    val scope    = rememberCoroutineScope()
+
+    var mostrarForm by remember { mutableStateOf(false) }
+    var editando    by remember { mutableStateOf<ClienteResponse?>(null) }
+
+    if (mostrarForm) {
+        ClienteFormDialog(
+            cliente          = editando,
+            puedeEliminar    = editando != null && authViewModel.esAdmin,
+            onCerrar         = { mostrarForm = false },
+            onGuardar        = { clienteViewModel.guardar(token.orEmpty(), editando?.id, it) },
+            onEliminar       = { clienteViewModel.eliminar(token.orEmpty(), editando!!.id) },
+            ejecutar         = { accion -> scope.launch { accion() } }
+        )
+    }
 
     var query   by remember { mutableStateOf("") }
     var sortAsc by remember { mutableStateOf(true) }
@@ -86,6 +106,10 @@ fun PantallaClientes(
                         )
                     }
                 }
+                Spacer(Modifier.width(8.dp))
+                FilledTonalIconButton(onClick = { editando = null; mostrarForm = true }) {
+                    Icon(Icons.Outlined.Add, contentDescription = "Nuevo cliente")
+                }
             }
 
             Spacer(Modifier.height(12.dp))
@@ -120,9 +144,19 @@ fun PantallaClientes(
 
             // ── Lista ─────────────────────────────────────────────────────────
             when {
-                clientes.isEmpty() -> {
+                cargando && clientes.isEmpty() -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
+                    }
+                }
+
+                clientes.isEmpty() -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            error ?: "Todavía no hay clientes. Pulsa + para añadir el primero.",
+                            color = if (error != null) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
 
@@ -156,7 +190,7 @@ fun PantallaClientes(
                         modifier            = Modifier.weight(1f)
                     ) {
                         items(listaFiltrada, key = { it.id }) { cliente ->
-                            ClienteCard(cliente)
+                            ClienteCard(cliente, onClick = { editando = cliente; mostrarForm = true })
                         }
                     }
                 }
@@ -168,7 +202,7 @@ fun PantallaClientes(
 // ── Tarjeta de cliente ────────────────────────────────────────────────────────
 
 @Composable
-private fun ClienteCard(cliente: ClienteResponse) {
+private fun ClienteCard(cliente: ClienteResponse, onClick: () -> Unit) {
     // Color de avatar basado en la inicial (paleta fija de 6 colores)
     val avatarColors = listOf(
         MaterialTheme.colorScheme.primary,
@@ -183,6 +217,7 @@ private fun ClienteCard(cliente: ClienteResponse) {
     }
 
     ElevatedCard(
+        onClick   = onClick,
         shape     = RoundedCornerShape(14.dp),
         elevation = CardDefaults.elevatedCardElevation(3.dp),
         modifier  = Modifier.fillMaxWidth()
@@ -257,4 +292,63 @@ private fun ClienteCard(cliente: ClienteResponse) {
             }
         }
     }
+}
+
+// ── Alta y edición ────────────────────────────────────────────────────────────
+
+@Composable
+private fun ClienteFormDialog(
+    cliente: ClienteResponse?,
+    puedeEliminar: Boolean,
+    onCerrar: () -> Unit,
+    onGuardar: suspend (ClienteRequest) -> Unit,
+    onEliminar: suspend () -> Unit,
+    ejecutar: (suspend () -> Unit) -> Unit
+) {
+    var nombre   by remember { mutableStateOf(cliente?.nombre.orEmpty()) }
+    var telefono by remember { mutableStateOf(cliente?.telefono.orEmpty()) }
+    var error    by remember { mutableStateOf<String?>(null) }
+    var ocupado  by remember { mutableStateOf(false) }
+
+    fun lanzar(accion: suspend () -> Unit) {
+        if (ocupado) return
+        ocupado = true
+        error = null
+        ejecutar {
+            try {
+                accion()
+                onCerrar()
+            } catch (e: Exception) {
+                error = e.message ?: "No se pudo guardar"
+            } finally {
+                ocupado = false
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onCerrar,
+        title = { Text(if (cliente == null) "Nuevo cliente" else "Editar cliente") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(nombre, { nombre = it }, label = { Text("Nombre*") }, singleLine = true)
+                OutlinedTextField(telefono, { telefono = it }, label = { Text("Teléfono") }, singleLine = true)
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = nombre.isNotBlank() && !ocupado,
+                onClick = { lanzar { onGuardar(ClienteRequest(nombre.trim(), telefono.trim().ifBlank { null })) } }
+            ) { Text("Guardar") }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (puedeEliminar) TextButton(enabled = !ocupado, onClick = { lanzar(onEliminar) }) {
+                    Text("Eliminar", color = MaterialTheme.colorScheme.error)
+                }
+                OutlinedButton(onClick = onCerrar) { Text("Cancelar") }
+            }
+        }
+    )
 }

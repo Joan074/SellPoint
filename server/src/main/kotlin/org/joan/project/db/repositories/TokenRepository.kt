@@ -1,38 +1,48 @@
 package org.joan.project.db.repositories
 
-import org.joan.project.db.Tokens
-import org.joan.project.db.DatabaseFactory.dbQuery
 import org.jetbrains.exposed.sql.*
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
-import org.jetbrains.exposed.sql.SqlExpressionBuilder.greaterEq
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.less
+import org.joan.project.db.DatabaseFactory.dbQuery
+import org.joan.project.db.EmpleadoPrincipal
+import org.joan.project.db.Empleados
+import org.joan.project.db.Tokens
+import java.security.MessageDigest
 import java.time.LocalDateTime
 
+/**
+ * Sesiones abiertas. Se guarda el hash del token: con una copia de la base de datos no se puede
+ * entrar en la API.
+ */
 class TokenRepository {
+
+    private fun hash(token: String): String =
+        MessageDigest.getInstance("SHA-256").digest(token.toByteArray())
+            .joinToString("") { "%02x".format(it) }
 
     suspend fun guardarToken(empleadoId: Int, token: String, expiracion: LocalDateTime) = dbQuery {
         Tokens.insert {
             it[Tokens.empleadoId] = empleadoId
-            it[Tokens.token] = token
+            it[Tokens.token] = hash(token)
             it[Tokens.creadoEn] = LocalDateTime.now()
             it[Tokens.expiracion] = expiracion
         }
+        Unit
     }
 
-    suspend fun validarToken(token: String): Boolean = dbQuery {
-        Tokens.select {
-            (Tokens.token eq token) and
-                    (Tokens.expiracion greaterEq LocalDateTime.now())
-        }.count() > 0
+    /** Empleado con esa sesión abierta y su rol actual, o null si se cerró, caducó o ya no existe. */
+    suspend fun empleadoDe(token: String): EmpleadoPrincipal? = dbQuery {
+        Tokens.join(Empleados, JoinType.INNER, Tokens.empleadoId, Empleados.id)
+            .select { (Tokens.token eq hash(token)) and (Tokens.expiracion greaterEq LocalDateTime.now()) }
+            .singleOrNull()
+            ?.let { EmpleadoPrincipal(it[Empleados.id].value, it[Empleados.usuario], it[Empleados.rol]) }
     }
 
     suspend fun eliminarToken(token: String) = dbQuery {
-        Tokens.deleteWhere { Tokens.token eq token }
+        Tokens.deleteWhere { Tokens.token eq hash(token) }
     }
 
     suspend fun limpiarTokensExpirados() = dbQuery {
-        Tokens.deleteWhere {
-            Tokens.expiracion less LocalDateTime.now()
-        }
+        Tokens.deleteWhere { expiracion less LocalDateTime.now() }
     }
 }

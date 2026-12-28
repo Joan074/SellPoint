@@ -74,7 +74,8 @@ fun main() = try {
                         CircularProgressIndicator()
                     }
                 } else {
-                    when (pantallaActual) {
+                    // Sin usuario no hay sesión: puede haberla cerrado el servidor en cualquier momento
+                    when (if (currentUser == null) Pantalla.Login else pantallaActual) {
                         is Pantalla.Login -> PantallaLogin(
                             onLoginSuccess = {
                                 pantallaActual = Pantalla.Dashboard

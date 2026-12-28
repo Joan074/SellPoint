@@ -4,12 +4,13 @@ import org.joan.project.db.DatabaseFactory.dbQuery
 import org.jetbrains.exposed.sql.*
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.joan.project.db.Clientes
+import org.joan.project.db.Ventas
 import org.joan.project.db.entidades.ClienteRequest
 import org.joan.project.db.entidades.ClienteResponse
 
 class ClienteRepository {
     suspend fun getAll(): List<ClienteResponse> = dbQuery {
-        Clientes.selectAll().map { toClienteResponse(it) }
+        Clientes.selectAll().orderBy(Clientes.nombre).map { toClienteResponse(it) }
     }
 
     suspend fun getById(id: Int): ClienteResponse? = dbQuery {
@@ -19,9 +20,10 @@ class ClienteRepository {
     }
 
     suspend fun create(clienteRequest: ClienteRequest): ClienteResponse = dbQuery {
+        validar(clienteRequest)
         val insertStatement = Clientes.insert {
-            it[nombre] = clienteRequest.nombre
-            it[telefono] = clienteRequest.telefono
+            it[nombre] = clienteRequest.nombre.trim()
+            it[telefono] = clienteRequest.telefono?.trim()?.ifBlank { null }
         }
 
         // Obtener el cliente recién creado para construir la respuesta
@@ -31,14 +33,24 @@ class ClienteRepository {
     }
 
     suspend fun update(id: Int, clienteRequest: ClienteRequest): Boolean = dbQuery {
+        validar(clienteRequest)
         Clientes.update({ Clientes.id eq id }) {
-            it[nombre] = clienteRequest.nombre
-            it[telefono] = clienteRequest.telefono
+            it[nombre] = clienteRequest.nombre.trim()
+            it[telefono] = clienteRequest.telefono?.trim()?.ifBlank { null }
         } > 0
     }
 
     suspend fun delete(id: Int): Boolean = dbQuery {
+        if (Ventas.select { Ventas.clienteId eq id }.any()) {
+            throw ConflictoException("El cliente tiene ventas asociadas y no se puede eliminar")
+        }
         Clientes.deleteWhere { Clientes.id eq id } > 0
+    }
+
+    private fun validar(request: ClienteRequest) {
+        require(request.nombre.isNotBlank()) { "El nombre es obligatorio" }
+        require(request.nombre.length <= 255) { "El nombre es demasiado largo" }
+        require((request.telefono?.trim()?.length ?: 0) <= 20) { "El teléfono es demasiado largo" }
     }
 
     private fun toClienteResponse(row: ResultRow): ClienteResponse {

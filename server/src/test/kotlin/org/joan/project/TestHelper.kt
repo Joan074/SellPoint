@@ -4,63 +4,106 @@ import io.ktor.client.*
 import io.ktor.client.call.*
 import io.ktor.client.plugins.contentnegotiation.*
 import io.ktor.client.request.*
+import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.serialization.kotlinx.json.*
 import io.ktor.server.testing.*
+import io.zonky.test.db.postgres.embedded.EmbeddedPostgres
 import kotlinx.serialization.json.Json
-import org.jetbrains.exposed.sql.insert
-import org.jetbrains.exposed.sql.select
+import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.transaction
-import org.joan.project.db.DatabaseFactory
-import org.joan.project.db.Empleados
-import org.joan.project.db.entidades.EmpleadoLoginRequest
-import org.joan.project.db.entidades.TokenResponse
-import org.mindrot.jbcrypt.BCrypt
-import org.testcontainers.containers.PostgreSQLContainer
+import org.joan.project.db.Categorias
+import org.joan.project.db.Proveedores
+import org.joan.project.db.entidades.*
+import java.util.concurrent.atomic.AtomicInteger
 
-object TestContainerHelper {
+const val CLAVE_ADMIN = "clave-de-prueba-admin"
+const val CLAVE_CAJERO = "clave-de-prueba-cajero"
 
-    val postgres: PostgreSQLContainer<Nothing> by lazy {
-        PostgreSQLContainer<Nothing>("postgres:16").apply { start() }
+/** PostgreSQL real embebido: no necesita Docker ni una base de datos instalada. */
+object BaseDatosTest {
+    private val postgres: EmbeddedPostgres by lazy { EmbeddedPostgres.builder().start() }
+
+    fun preparar() {
+        System.setProperty("DB_URL", postgres.getJdbcUrl("postgres", "postgres"))
+        System.setProperty("DB_USER", "postgres")
+        System.setProperty("DB_PASSWORD", "postgres")
+        System.setProperty("ADMIN_PASSWORD", CLAVE_ADMIN)
     }
+}
 
-    @Volatile private var dbInitialized = false
+private val contador = AtomicInteger()
+fun unico(prefijo: String) = "$prefijo-${contador.incrementAndGet()}"
 
-    fun initOnce() {
-        if (dbInitialized) return
-        synchronized(this) {
-            if (dbInitialized) return
-            val p = postgres
-            System.setProperty("DB_URL", p.jdbcUrl)
-            System.setProperty("DB_USER", p.username)
-            System.setProperty("DB_PASSWORD", p.password)
-            DatabaseFactory.init()
-            transaction {
-                val existe = Empleados.select { Empleados.usuario eq "admin" }.any()
-                if (!existe) {
-                    Empleados.insert {
-                        it[nombre] = "Administrador"
-                        it[usuario] = "admin"
-                        it[contraseña] = BCrypt.hashpw("admin", BCrypt.gensalt())
-                        it[rol] = "ADMIN"
-                    }
-                }
-            }
-            dbInitialized = true
+/** Cliente HTTP con la sesión de un empleado. */
+class Sesion(private val http: HttpClient, val token: String) {
+    suspend fun get(ruta: String): HttpResponse = http.get(ruta) { bearerAuth(token) }
+    suspend fun delete(ruta: String): HttpResponse = http.delete(ruta) { bearerAuth(token) }
+    suspend fun put(ruta: String, cuerpo: Any? = null): HttpResponse = http.put(ruta) { enviar(cuerpo) }
+    suspend fun post(ruta: String, cuerpo: Any? = null): HttpResponse = http.post(ruta) { enviar(cuerpo) }
+
+    private fun HttpRequestBuilder.enviar(cuerpo: Any?) {
+        bearerAuth(token)
+        if (cuerpo != null) {
+            contentType(ContentType.Application.Json)
+            setBody(cuerpo)
         }
     }
+
+    suspend fun crearProducto(precio: Double, stock: Int = 100, iva: Double? = null): ProductoResponse {
+        val (categoria, proveedor) = transaction {
+            Categorias.selectAll().first()[Categorias.id].value to Proveedores.selectAll().first()[Proveedores.id].value
+        }
+        return post(
+            "/producto",
+            ProductoRequest(unico("Producto"), precio, stock, categoria, proveedor, ivaPorcentaje = iva)
+        ).body()
+    }
+
+    suspend fun stock(productoId: Int): Int = get("/producto/$productoId").body<ProductoResponse>().stock
+
+    suspend fun vender(
+        vararg items: Pair<ProductoResponse, Int>,
+        descuento: Double = 0.0,
+        metodo: String = "EFECTIVO",
+        clave: String? = null,
+        clienteId: Int? = null
+    ): HttpResponse = post(
+        "/ventas",
+        VentaRequest(
+            clienteId = clienteId,
+            items = items.map { (p, n) -> ItemVentaRequest(p.id, n) },
+            metodoPago = metodo,
+            descuento = descuento,
+            claveIdempotencia = clave
+        )
+    )
 }
 
-fun ApplicationTestBuilder.jsonClient(): HttpClient = createClient {
-    install(ContentNegotiation) {
-        json(Json { ignoreUnknownKeys = true })
+suspend fun HttpClient.login(usuario: String, clave: String): HttpResponse = post("/auth/login") {
+    contentType(ContentType.Application.Json)
+    setBody(EmpleadoLoginRequest(usuario, clave))
+}
+
+suspend fun HttpClient.sesion(usuario: String, clave: String) =
+    Sesion(this, login(usuario, clave).body<TokenResponse>().token)
+
+class Entorno(val http: HttpClient, val admin: Sesion) {
+    suspend fun nuevoCajero(): Sesion {
+        val usuario = unico("cajero")
+        val r = admin.post("/empleados", EmpleadoRequest(usuario, usuario, CLAVE_CAJERO, "CAJERO"))
+        check(r.status == HttpStatusCode.Created) { r.bodyAsText() }
+        return http.sesion(usuario, CLAVE_CAJERO)
     }
 }
 
-suspend fun HttpClient.loginAdmin(): String {
-    val response = post("/auth/login") {
-        contentType(ContentType.Application.Json)
-        setBody(EmpleadoLoginRequest(usuario = "admin", contraseña = "admin"))
+fun conServidor(bloque: suspend Entorno.() -> Unit) {
+    BaseDatosTest.preparar()
+    testApplication {
+        application { module() }
+        val http = createClient {
+            install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
+        }
+        Entorno(http, http.sesion("admin", CLAVE_ADMIN)).bloque()
     }
-    return response.body<TokenResponse>().token
 }

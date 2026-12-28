@@ -1,0 +1,11 @@
+.git
+.gradle
+.idea
+.kotlin
+.claude
+**/build
+**/.env
+**/*.env
+local.properties
+docs
+composeApp/src

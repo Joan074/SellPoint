@@ -65,6 +65,7 @@ fun PantallaLogin(
     LaunchedEffect(loginState) {
         when (val s = loginState) {
             is LoginState.Success -> onLoginSuccess()
+            is LoginState.Caducada -> scope.launch { snackbar.show("Tu sesión ha caducado. Vuelve a entrar.") }
             is LoginState.Error -> scope.launch { snackbar.show("Error: ${s.message}") }
             else -> Unit
         }
